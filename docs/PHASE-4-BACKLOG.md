@@ -23,10 +23,10 @@
 
 | Item | Owner | Target Phase | Notes |
 |---|---|---|---|
-| Full Budgets CRUD & Variance UI (`BudgetsView.tsx`) | Frontend Team | Phase 5 | `/accounting/budgets` route wired with placeholder; `/api/accounting/budgets` backend & `apiClient` methods are complete and tested. |
-| Dedicated Bank Reconciliation & M-Pesa UI Workspace | Frontend Team | Phase 5 | Backend services (`bankService.ts`), API routes, and `apiClient` methods are complete and tested; dedicated UI tab deferred. |
-| Fix 20 pre-existing Phase 1-3 TypeScript errors in `npm run server:build` (`salesOrders.ts`, `salesReps.ts`, `tasks.ts`, `warehouses.ts`, `StorageProvider.ts`, `importWizard.ts`) | Backend Team | Pre-Release Hardening | Phase 4 files compile cleanly with `moduleResolution: bundler`; legacy errors are pre-existing Phase 1-3 issues outside Phase 4 scope. |
-| Fix 2 intermittent/pre-existing failures in `server/tests/sales-reps.integration.test.ts` | CRM/Phase 3 Owner | Phase 3 Maintenance | Reproduced in isolation; unrelated to Phase 4 accounting changes. |
+| Full Budgets CRUD & Variance UI (`F4.12b`) | Frontend Team | Phase 5 | `/accounting/budgets` route wired with placeholder; `/api/accounting/budgets` backend & `apiClient` methods are complete and tested. |
+| Dedicated Bank Reconciliation & M-Pesa UI Workspace (`F4.12c`) | Frontend Team | Phase 5 | Backend services (`bankService.ts`), API routes, and `apiClient` methods are complete and tested; dedicated UI tab deferred. |
+| Fix 66 pre-existing Phase 1-3 TypeScript errors in `npm run server:build` across 19 legacy files | Backend Team | Pre-Release Hardening | Phase 4 files compile cleanly; legacy errors are pre-existing Phase 1-3 issues outside Phase 4 scope (`docs/PHASE-4-LEGACY-SERVER-BUILD-REMEDIATION.md`). |
+| Legacy `server/tests/integration.ts` (#18-#21) contract alignment | QA / Backend | Maintenance | Phase 1 HTTP script sends legacy `ACCOUNT_NOT_POSTABLE` account and omits reversal `reason`; canonical Phase 4 Vitest suite passes 158/158. |
 
 ---
 

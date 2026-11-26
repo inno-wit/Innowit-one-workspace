@@ -1,7 +1,7 @@
 # Phase 4: UI-to-Backend Integration Matrix
 
 **Last Updated:** 2026-11-26  
-**Scope:** Gate F4.12 (Frontend & Desktop Integration)
+**Scope:** Gate F4.12a (Delivered Core UI: PASS), F4.12b (Budgets UI: DEFERRED), F4.12c (Bank Reconciliation/M-Pesa UI: DEFERRED)
 
 ---
 
