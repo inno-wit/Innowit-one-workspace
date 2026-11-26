@@ -56,7 +56,7 @@ router.get('/', authenticateToken, validateQuery(listQuerySchema), asyncHandler(
       where,
       skip,
       take: limit,
-      orderBy: { createdAt: 'desc' },
+      orderBy: { name: 'asc' },
       include: {
         branch: { select: { id: true, name: true, branchCode: true } },
         _count: { select: { stockLevels: true, movements: true } },

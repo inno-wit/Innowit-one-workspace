@@ -110,7 +110,7 @@ router.get('/:id', authenticateToken, validateParams(orderParamsSchema), asyncHa
   const order = await prisma.salesOrder.findUnique({
     where: { id },
     include: {
-      customer: { select: { id: true, name: true, customerCode: true, email: true, phone: true, billingAddress: true } },
+      customer: { select: { id: true, name: true, customerCode: true, email: true, phone: true, billingAddress: true, organizationId: true } },
       quotation: { select: { id: true, quotationNumber: true, validUntil: true, totalAmount: true } },
       items: {
         include: {
@@ -155,6 +155,7 @@ router.post('/', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN', 'SALES_MAN
   if (data.quotationId) {
     const quotation = await prisma.quotation.findUnique({
       where: { id: data.quotationId },
+      include: { deal: { select: { customerId: true } } },
     });
 
     if (!quotation || quotation.deal?.customerId !== data.customerId) {
@@ -228,11 +229,9 @@ router.post('/', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN', 'SALES_MAN
 
     // Reserve stock for each item (simplified - assumes single warehouse per branch)
     for (const item of data.items) {
-      const product = products.find(p => p.id === item.productId)!;
-      
       // Find warehouse in customer's branch or default (prefer warehouse with code sorting for determinism)
       let warehouse = await tx.warehouse.findFirst({
-        where: { branchId: customer.branchId },
+        where: { branchId: customer.branchId ?? undefined },
         orderBy: { code: 'asc' },
       });
       
@@ -256,7 +255,7 @@ router.post('/', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN', 'SALES_MAN
         if (stockLevel) {
           const available = Number(stockLevel.quantityOnHand) - Number(stockLevel.quantityReserved);
           if (available < item.quantity) {
-            throw new AppError(400, 'INSUFFICIENT_STOCK_FOR_RESERVATION', `Insufficient available stock for product ${product.sku}. Available: ${available}, Requested: ${item.quantity}`);
+            throw new AppError(400, 'INSUFFICIENT_STOCK_FOR_RESERVATION', `Insufficient available stock for product ${item.productId}. Available: ${available}, Requested: ${item.quantity}`);
           }
           await tx.warehouseStock.update({
             where: { id: stockLevel.id },
@@ -279,7 +278,7 @@ router.put('/:id', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN', 'SALES_M
 
   const order = await prisma.salesOrder.findUnique({
     where: { id },
-    include: { customer: true, items: true },
+    include: { customer: { select: { organizationId: true, branchId: true } }, items: true, invoice: true },
   });
 
   if (!order) {
@@ -334,7 +333,7 @@ router.put('/:id', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN', 'SALES_M
     // Release old reservations
     for (const item of order.items) {
       const warehouse = await tx.warehouse.findFirst({
-        where: { branchId: order.customer.branchId },
+        where: { branchId: order.customer.branchId ?? undefined },
       });
       
       if (warehouse) {
@@ -365,7 +364,7 @@ router.put('/:id', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN', 'SALES_M
     if (data.items) {
       for (const item of data.items) {
         const warehouse = await tx.warehouse.findFirst({
-          where: { branchId: order.customer.branchId },
+          where: { branchId: order.customer.branchId ?? undefined },
         });
         
         if (warehouse) {
@@ -422,7 +421,7 @@ router.delete('/:id', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN', 'SALE
 
   const order = await prisma.salesOrder.findUnique({
     where: { id },
-    include: { customer: true, invoice: true, items: true },
+    include: { customer: { select: { organizationId: true, branchId: true } }, invoice: true, items: true },
   });
 
   if (!order) {
@@ -441,7 +440,8 @@ router.delete('/:id', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN', 'SALE
   await prisma.$transaction(async (tx) => {
     for (const item of order.items) {
       const warehouse = await tx.warehouse.findFirst({
-        where: { branchId: order.customer.branchId },
+        where: { branchId: order.customer.branchId ?? undefined },
+        select: { id: true },
       });
       
       if (warehouse) {

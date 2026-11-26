@@ -133,14 +133,14 @@ router.post('/', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN', 'INVENTORY
     throw new AppError(409, 'DUPLICATE_SKU', 'SKU already exists in this organization');
   }
 
-  // Check barcode uniqueness if provided
+  // Check barcode uniqueness if provided (tenant-scoped)
   if (data.barcode) {
-    const existingBarcode = await prisma.product.findUnique({
-      where: { barcode: data.barcode },
+    const existingBarcode = await prisma.product.findFirst({
+      where: { barcode: data.barcode, organizationId: req.user!.organizationId },
     });
 
     if (existingBarcode) {
-      throw new AppError(409, 'DUPLICATE_BARCODE', 'Barcode already exists');
+      throw new AppError(409, 'DUPLICATE_BARCODE', 'Barcode already exists in this organization');
     }
   }
 
@@ -189,14 +189,14 @@ router.put('/:id', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN', 'INVENTO
     }
   }
 
-  // Check barcode uniqueness if changing
+  // Check barcode uniqueness if changing (tenant-scoped)
   if (data.barcode && data.barcode !== product.barcode) {
-    const existing = await prisma.product.findUnique({
-      where: { barcode: data.barcode },
+    const existing = await prisma.product.findFirst({
+      where: { barcode: data.barcode, organizationId: req.user!.organizationId },
     });
 
     if (existing) {
-      throw new AppError(409, 'DUPLICATE_BARCODE', 'Barcode already exists');
+      throw new AppError(409, 'DUPLICATE_BARCODE', 'Barcode already exists in this organization');
     }
   }
 

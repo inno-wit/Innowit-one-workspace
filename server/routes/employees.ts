@@ -61,7 +61,7 @@ router.get('/', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN', 'HR_MANAGER
       where,
       skip,
       take: limit,
-      orderBy: { createdAt: 'desc' },
+      orderBy: { hireDate: 'desc' },
       include: {
         user: { select: { id: true, fullName: true, email: true, isActive: true, role: true } },
         department: { select: { id: true, name: true } },
@@ -142,14 +142,14 @@ router.post('/', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN', 'HR_MANAGE
     throw new AppError(409, 'DUPLICATE_EMPLOYEE_CODE', 'Employee code already exists in this organization');
   }
 
-  // Check national ID uniqueness if provided
+  // Check national ID uniqueness if provided (tenant-scoped)
   if (data.nationalId) {
-    const existingId = await prisma.employee.findUnique({
-      where: { nationalId: data.nationalId },
+    const existingId = await prisma.employee.findFirst({
+      where: { nationalId: data.nationalId, organizationId: req.user!.organizationId },
     });
 
     if (existingId) {
-      throw new AppError(409, 'DUPLICATE_NATIONAL_ID', 'National ID already exists');
+      throw new AppError(409, 'DUPLICATE_NATIONAL_ID', 'National ID already exists in this organization');
     }
   }
 
@@ -208,14 +208,14 @@ router.put('/:id', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN', 'HR_MANA
     }
   }
 
-  // Check national ID uniqueness if changing
+  // Check national ID uniqueness if changing (tenant-scoped)
   if (data.nationalId && data.nationalId !== employee.nationalId) {
-    const existing = await prisma.employee.findUnique({
-      where: { nationalId: data.nationalId },
+    const existing = await prisma.employee.findFirst({
+      where: { nationalId: data.nationalId, organizationId: req.user!.organizationId },
     });
 
     if (existing) {
-      throw new AppError(409, 'DUPLICATE_NATIONAL_ID', 'National ID already exists');
+      throw new AppError(409, 'DUPLICATE_NATIONAL_ID', 'National ID already exists in this organization');
     }
   }
 

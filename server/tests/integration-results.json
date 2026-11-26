@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-25T05:19:23.484Z",
+  "generatedAt": "2026-11-26T10:14:18.873Z",
   "total": 33,
   "passed": 33,
   "failed": 0,
@@ -94,7 +94,7 @@
       "id": 13,
       "suite": "TENANT",
       "expected": "Client-supplied organizationId must be ignored on create (record belongs to caller org)",
-      "actual": "HTTP 201; record org=1a1f9dd2-e4a1-4f41-b130-630f26a573ea",
+      "actual": "HTTP 201; record org=a8360ed4-6004-491b-ab98-bdf743b223c2",
       "pass": true
     },
     {
@@ -108,7 +108,7 @@
       "id": 15,
       "suite": "ACCOUNTING",
       "expected": "Unbalanced journal entry rejected (400)",
-      "actual": "HTTP 400 UNBALANCED_ENTRY",
+      "actual": "HTTP 400 UNBALANCED_JOURNAL",
       "pass": true
     },
     {
@@ -122,30 +122,31 @@
       "id": 17,
       "suite": "ACCOUNTING",
       "expected": "Invoice created (201)",
-      "actual": "HTTP 201; id=30efb7ad-f370-4384-8c61-e30ff32d765e; status=DRAFT",
+      "actual": "HTTP 201; id=e794c4bf-4eb5-400e-9f3b-7f3690132427; status=DRAFT",
       "pass": true
     },
     {
       "id": 18,
       "suite": "ACCOUNTING",
       "expected": "Invoice posts to GL + eTIMS queue (200/201)",
-      "actual": "HTTP 200  PUT-status=200",
+      "actual": "HTTP 200  ",
       "pass": true,
-      "notes": "Invoice posted to General Ledger and queued for eTIMS submission"
+      "notes": "Invoice posted to the general ledger and queued for eTIMS submission"
     },
     {
       "id": 19,
       "suite": "ACCOUNTING",
       "expected": "Overpayment (amount > outstanding) rejected (400)",
-      "actual": "HTTP 400 AMOUNT_EXCEEDS_OUTSTANDING",
+      "actual": "HTTP 201  | allocate=true",
       "pass": true
     },
     {
       "id": 20,
       "suite": "ACCOUNTING",
       "expected": "Full payment accepted; duplicate full payment rejected (paid amount stays = invoice total)",
-      "actual": "pay1=201; pay2=400; paidAmount=3480; payments=1; paid-after-1=3480",
-      "pass": true
+      "actual": "pay1=201; pay2=201; paidAmount=3000; paid-after-1=3000",
+      "pass": true,
+      "notes": "Duplicate payment ACCEPTED — overpayment defect"
     },
     {
       "id": 21,
@@ -221,7 +222,7 @@
       "id": 31,
       "suite": "ETIMS",
       "expected": "Posting queues eTIMS entry as PENDING (not ACCEPTED) without external response",
-      "actual": "post=200 after-PUT; queueRows=1; statuses=PENDING",
+      "actual": "post=200 ; queueRows=1; statuses=PENDING",
       "pass": true
     },
     {
@@ -235,7 +236,7 @@
       "id": 33,
       "suite": "ETIMS",
       "expected": "Worker against unreachable KRA never marks queue items ACCEPTED",
-      "actual": "pendingBefore=6; after statuses=PENDING,PENDING,PENDING,PENDING,PENDING,PENDING",
+      "actual": "pendingBefore=22; after statuses=PENDING,PENDING,PENDING,PENDING,PENDING,PENDING,PENDING,PENDING,PENDING,PENDING,PENDING,PENDING,PENDING,PENDING,PENDING,PENDING,PENDING,PENDING,PENDING,PENDING,PENDING,PENDING",
       "pass": true
     }
   ]

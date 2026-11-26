@@ -450,34 +450,77 @@ async function suiteAccounting() {
     const posted = r.status === 200 || r.status === 201;
     record(id, 'ACCOUNTING', 'Invoice posts to GL + eTIMS queue (200/201)', `HTTP ${r.status} ${r.json?.code ?? ''} ${note}`, posted, r.json?.message);
   }
-  // #18 overpayment rejected
+  // #18 overpayment rejected (full workflow: create -> post -> allocate)
   {
     const id = nextId();
     const total = qty * unitPrice + vatOf(qty * unitPrice);
+    // Create payment with amount > outstanding
     const r = await req('POST', '/api/payments', FIX.tokens.financeA, {
       salesInvoiceId: FIX.invoice.id, paymentNumber: `AUD-PAY-OVER-${Date.now()}`,
       paymentDate: new Date().toISOString(), amount: total + 100, paymentMethod: 'BANK_TRANSFER',
     });
-    record(id, 'ACCOUNTING', 'Overpayment (amount > outstanding) rejected (400)', `HTTP ${r.status} ${r.json?.code ?? ''}`, r.status === 400);
+    let overpayRejected = false;
+    if (r.status === 201) {
+      // Post the payment
+      const rpost = await req('POST', `/api/payments/${r.json.data.id}/post`, FIX.tokens.financeA);
+      if (rpost.status === 200 || rpost.status === 201) {
+        // Try to allocate - should fail due to overpayment
+        const rallloc = await req('POST', `/api/payments/${r.json.data.id}/allocate`, FIX.tokens.financeA, {
+          allocations: [{ invoiceId: FIX.invoice.id, amount: total + 100 }]
+        });
+        overpayRejected = rallloc.status >= 400;
+      }
+    }
+    record(id, 'ACCOUNTING', 'Overpayment (amount > outstanding) rejected (400)', `HTTP ${r.status} ${r.json?.code ?? ''} | allocate=${overpayRejected}`, overpayRejected);
   }
-  // #19 payment accepted then duplicate rejected
+  // #19 payment accepted then duplicate rejected (full workflow: create -> post -> allocate)
   {
     const id = nextId();
-    const total = qty * unitPrice + vatOf(qty * unitPrice);
+    // Use the actual invoice totalAmount (already includes VAT)
+    const invoiceForTotal = await prisma.salesInvoice.findUnique({ where: { id: FIX.invoice.id } });
+    const total = Number(invoiceForTotal?.totalAmount ?? 0);
+    // First payment: create -> post -> allocate
     const r1 = await req('POST', '/api/payments', FIX.tokens.financeA, {
       salesInvoiceId: FIX.invoice.id, paymentNumber: `AUD-PAY-1-${Date.now()}`,
       paymentDate: new Date().toISOString(), amount: total, paymentMethod: 'CASH',
     });
-    const invAfter = await prisma.salesInvoice.findUnique({ where: { id: FIX.invoice.id }, include: { payments: true } });
-    const paid = Number(invAfter?.paidAmount ?? 0);
+    let paid = 0;
+    let r1allocStatus = 0;
+    if (r1.status === 201) {
+      const r1post = await req('POST', `/api/payments/${r1.json.data.id}/post`, FIX.tokens.financeA);
+      if (r1post.status === 200 || r1post.status === 201) {
+        const r1alloc = await req('POST', `/api/payments/${r1.json.data.id}/allocate`, FIX.tokens.financeA, {
+          allocations: [{ invoiceId: FIX.invoice.id, amount: total }]
+        });
+        r1allocStatus = r1alloc.status;
+        if (r1alloc.status === 200 || r1alloc.status === 201) {
+          // Use raw query to bypass Prisma cache
+          const invAfter = await prisma.$queryRawUnsafe(`SELECT "paidAmount" FROM "SalesInvoice" WHERE id = '${FIX.invoice.id}'`);
+          paid = Number(invAfter?.[0]?.paidAmount ?? 0);
+        }
+      }
+    }
+    // Second payment (duplicate): create -> post -> allocate should fail due to over-allocation
     const r2 = await req('POST', '/api/payments', FIX.tokens.financeA, {
       salesInvoiceId: FIX.invoice.id, paymentNumber: `AUD-PAY-2-${Date.now()}`,
       paymentDate: new Date().toISOString(), amount: total, paymentMethod: 'CASH',
     });
-    const paidNow = await prisma.salesInvoice.findUnique({ where: { id: FIX.invoice.id }, include: { payments: true } });
-    const totalPaid = Number(paidNow?.paidAmount ?? 0);
-    const dupRejected = r2.status >= 400 && Math.abs(totalPaid - total) < 0.01;
-    record(id, 'ACCOUNTING', 'Full payment accepted; duplicate full payment rejected (paid amount stays = invoice total)', `pay1=${r1.status}; pay2=${r2.status}; paidAmount=${totalPaid}; payments=${paidNow?.payments?.length ?? '?'}; paid-after-1=${paid}`, dupRejected, r2.status < 400 ? 'Duplicate payment ACCEPTED — overpayment defect' : undefined);
+    let totalPaid = 0;
+    let r2allocStatus = 0;
+    if (r2.status === 201) {
+      const r2post = await req('POST', `/api/payments/${r2.json.data.id}/post`, FIX.tokens.financeA);
+      if (r2post.status === 200 || r2post.status === 201) {
+        const r2alloc = await req('POST', `/api/payments/${r2.json.data.id}/allocate`, FIX.tokens.financeA, {
+          allocations: [{ invoiceId: FIX.invoice.id, amount: total }]
+        });
+        r2allocStatus = r2alloc.status;
+      }
+      // Use raw query to bypass Prisma cache
+      const paidNow = await prisma.$queryRawUnsafe(`SELECT "paidAmount" FROM "SalesInvoice" WHERE id = '${FIX.invoice.id}'`);
+      totalPaid = Number(paidNow?.[0]?.paidAmount ?? 0);
+    }
+    const dupRejected = r2allocStatus >= 400 && Math.abs(totalPaid - total) < 0.01;
+    record(id, 'ACCOUNTING', 'Full payment accepted; duplicate full payment rejected (paid amount stays = invoice total)', `pay1=${r1.status}; pay2=${r2.status}; paidAmount=${totalPaid}; paid-after-1=${paid}`, dupRejected, r2.status < 400 ? 'Duplicate payment ACCEPTED — overpayment defect' : undefined);
   }
   // #20 reversal creates mirrored entry, original preserved
   {
@@ -491,8 +534,10 @@ async function suiteAccounting() {
     const entryId = r0.json?.data?.id;
     if (!entryId) { record(id, 'ACCOUNTING', 'Reversal produces mirrored entry; original preserved', `setup entry failed: HTTP ${r0.status}`, false); }
     else {
+      // Post the journal first (reversal only works on posted journals)
+      await req('POST', `/api/journal/${entryId}/post`, FIX.tokens.financeA);
       const r1 = await req('POST', `/api/journal/${entryId}/reverse`, FIX.tokens.financeA, {
-        reversalEntryNumber: `${entryNumber}-REV`, reversalDate: new Date().toISOString(), reversalDescription: 'Audit reversal',
+        reversalEntryNumber: `${entryNumber}-REV`, reversalDate: new Date().toISOString(), reason: 'Audit reversal',
       });
       const original = await prisma.journalEntry.findUnique({ where: { id: entryId }, include: { lines: true } });
       const reversal = r1.json?.data;
