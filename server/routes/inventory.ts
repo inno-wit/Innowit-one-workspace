@@ -1,9 +1,11 @@
 import { Router, Response } from 'express';
 import { z } from 'zod';
+import { Prisma, ReservationSource, StockMovementType } from '@prisma/client';
 import { prisma } from '../prisma';
 import { authenticateToken, AuthenticatedRequest, authorize, UserRole } from '../middleware/auth';
 import { validateBody, validateParams, validateQuery } from '../middleware/validation';
 import { asyncHandler, AppError } from '../middleware/errorHandler';
+import * as inventoryService from '../services/inventory/inventoryService';
 
 const router = Router();
 
@@ -113,110 +115,44 @@ router.get('/movements/:id', authenticateToken, validateParams(movementParamsSch
   res.json({ data: movement });
 }));
 
-// POST /api/inventory/movements (Create stock movement with automatic stock level update)
+// POST /api/inventory/movements (Create stock movement via inventoryService)
 router.post('/movements', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN', 'INVENTORY_MANAGER', 'PROCUREMENT_OFFICER'), validateBody(createStockMovementSchema), asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
   const data = req.body;
-
-  // Verify product belongs to organization
-  const product = await prisma.product.findUnique({
-    where: { id: data.productId },
-  });
-
-  if (!product || product.organizationId !== req.user!.organizationId) {
-    throw new AppError(404, 'NOT_FOUND', 'Product not found');
+  if (data.movementType === 'TRANSFER') {
+    throw new AppError(400, 'INVALID_TYPE', 'Use transfer endpoint for transfers');
   }
 
-  // Verify warehouse belongs to organization
+  // Check branch access for warehouse
   const warehouse = await prisma.warehouse.findUnique({
     where: { id: data.warehouseId },
     include: { branch: true },
   });
-
   if (!warehouse || warehouse.branch.organizationId !== req.user!.organizationId) {
     throw new AppError(404, 'NOT_FOUND', 'Warehouse not found');
   }
-
-  // Check branch access
   const crossBranchRoles: UserRole[] = ['SUPER_ADMIN', 'ADMIN', 'EXECUTIVE', 'INVENTORY_MANAGER', 'PROCUREMENT_OFFICER'];
   if (!crossBranchRoles.includes(req.user!.role) && warehouse.branchId !== req.user!.branchId) {
     throw new AppError(403, 'FORBIDDEN', 'Access denied to this warehouse');
   }
 
-  // Get or create stock level
-  let stockLevel = await prisma.warehouseStock.findUnique({
-    where: {
-      productId_warehouseId: {
-        productId: data.productId,
-        warehouseId: data.warehouseId,
-      },
-    },
+  const result = await prisma.$transaction(async (tx) => {
+    return inventoryService.createStockMovement(tx, {
+      organizationId: req.user!.organizationId,
+      productId: data.productId,
+      warehouseId: data.warehouseId,
+      movementType: data.movementType as StockMovementType,
+      quantity: new Prisma.Decimal(data.quantity),
+      unitCost: data.unitCost !== undefined ? new Prisma.Decimal(data.unitCost) : undefined,
+      referenceDocument: data.referenceDocument,
+      notes: data.notes,
+      createdBy: req.user!.userId,
+    });
   });
 
-  if (!stockLevel) {
-    stockLevel = await prisma.warehouseStock.create({
-      data: {
-        productId: data.productId,
-        warehouseId: data.warehouseId,
-        quantityOnHand: 0,
-        quantityReserved: 0,
-      },
-    });
-  }
-
-  // Calculate new quantities based on movement type
-  let newQuantityOnHand = Number(stockLevel.quantityOnHand);
-  let newQuantityReserved = Number(stockLevel.quantityReserved);
-
-  switch (data.movementType) {
-    case 'RECEIPT':
-      newQuantityOnHand += data.quantity;
-      break;
-    case 'ISSUE':
-      if (newQuantityOnHand < data.quantity) {
-        throw new AppError(400, 'INSUFFICIENT_STOCK', `Insufficient stock. Available: ${newQuantityOnHand}`);
-      }
-      newQuantityOnHand -= data.quantity;
-      break;
-    case 'ADJUSTMENT':
-      // For adjustments, quantity is the new total
-      newQuantityOnHand = data.quantity;
-      break;
-    case 'RETURN':
-      newQuantityOnHand += data.quantity;
-      break;
-    case 'TRANSFER':
-      // Transfer out - handled by separate transfer endpoint
-      throw new AppError(400, 'INVALID_TYPE', 'Use transfer endpoint for transfers');
-  }
-
-  // Create movement and update stock level in transaction
-  const movement = await prisma.$transaction(async (tx) => {
-    const newMovement = await tx.stockMovement.create({
-      data: {
-        ...data,
-        unitCost: data.unitCost || product.costPrice,
-      },
-      include: {
-        product: { select: { id: true, sku: true, name: true } },
-        warehouse: { select: { id: true, name: true, code: true } },
-      },
-    });
-
-    await tx.warehouseStock.update({
-      where: { id: stockLevel!.id },
-      data: {
-        quantityOnHand: newQuantityOnHand,
-        quantityReserved: newQuantityReserved,
-      },
-    });
-
-    return newMovement;
-  });
-
-  res.status(201).json({ data: movement });
+  res.status(201).json({ data: result.movement, stockLevel: result.stockLevel });
 }));
 
-// POST /api/inventory/transfer (Transfer stock between warehouses)
+// POST /api/inventory/transfer (Transfer stock between warehouses via inventoryService)
 router.post('/transfer', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN', 'INVENTORY_MANAGER'), validateBody(z.object({
   productId: z.string().uuid(),
   fromWarehouseId: z.string().uuid(),
@@ -225,111 +161,26 @@ router.post('/transfer', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN', 'I
   unitCost: z.number().nonnegative().optional(),
   referenceDocument: z.string().optional(),
   notes: z.string().optional(),
+  idempotencyKey: z.string().optional(),
 })), asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
-  const { productId, fromWarehouseId, toWarehouseId, quantity, unitCost, referenceDocument, notes } = req.body;
+  const { productId, fromWarehouseId, toWarehouseId, quantity, unitCost, referenceDocument, notes, idempotencyKey } = req.body;
 
-  if (fromWarehouseId === toWarehouseId) {
-    throw new AppError(400, 'SAME_WAREHOUSE', 'Source and destination warehouses must be different');
-  }
-
-  // Verify product
-  const product = await prisma.product.findUnique({
-    where: { id: productId },
+  const result = await prisma.$transaction(async (tx) => {
+    return inventoryService.transferStock(tx, {
+      organizationId: req.user!.organizationId,
+      productId,
+      fromWarehouseId,
+      toWarehouseId,
+      quantity: new Prisma.Decimal(quantity),
+      unitCost: unitCost !== undefined ? new Prisma.Decimal(unitCost) : undefined,
+      referenceDocument,
+      notes,
+      idempotencyKey,
+      createdBy: req.user!.userId,
+    });
   });
 
-  if (!product || product.organizationId !== req.user!.organizationId) {
-    throw new AppError(404, 'NOT_FOUND', 'Product not found');
-  }
-
-  // Verify both warehouses
-  const [fromWarehouse, toWarehouse] = await Promise.all([
-    prisma.warehouse.findUnique({ where: { id: fromWarehouseId }, include: { branch: true } }),
-    prisma.warehouse.findUnique({ where: { id: toWarehouseId }, include: { branch: true } }),
-  ]);
-
-  if (!fromWarehouse || fromWarehouse.branch.organizationId !== req.user!.organizationId) {
-    throw new AppError(404, 'NOT_FOUND', 'Source warehouse not found');
-  }
-
-  if (!toWarehouse || toWarehouse.branch.organizationId !== req.user!.organizationId) {
-    throw new AppError(404, 'NOT_FOUND', 'Destination warehouse not found');
-  }
-
-  // Check branch access
-  const crossBranchRoles: UserRole[] = ['SUPER_ADMIN', 'ADMIN', 'EXECUTIVE', 'INVENTORY_MANAGER', 'PROCUREMENT_OFFICER'];
-  if (!crossBranchRoles.includes(req.user!.role)) {
-    if (fromWarehouse.branchId !== req.user!.branchId || toWarehouse.branchId !== req.user!.branchId) {
-      throw new AppError(403, 'FORBIDDEN', 'Access denied to one or both warehouses');
-    }
-  }
-
-  // Audit fix INV-1: transfer race — the pre-check and create-if-missing for
-  // the destination stock level happened outside the transaction, allowing
-  // concurrent transfers to over-decrement the source. Now the entire operation
-  // (sufficiency guard + both movements + both stock updates) runs in one
-  // $transaction with a conditional decrement on the source (only succeeds
-  // when quantityOnHand >= quantity). The destination uses get-or-create inside
-  // the same transaction.
-  const movements = await prisma.$transaction(async (tx) => {
-    // Guard: decrement source only if on-hand >= quantity (atomic conditional)
-    const decremented = await tx.warehouseStock.updateMany({
-      where: {
-        productId,
-        warehouseId: fromWarehouseId,
-        quantityOnHand: { gte: quantity },
-      },
-      data: { quantityOnHand: { decrement: quantity } },
-    });
-    if (decremented.count === 0) {
-      throw new AppError(400, 'INSUFFICIENT_STOCK', 'Insufficient stock in source warehouse (concurrent transfer?)');
-    }
-
-    // Out movement
-    const outMovement = await tx.stockMovement.create({
-      data: {
-        productId,
-        warehouseId: fromWarehouseId,
-        movementType: 'TRANSFER',
-        quantity,
-        unitCost: unitCost || product.costPrice,
-        referenceDocument,
-        notes: notes ? `${notes} (Transfer out)` : 'Transfer out',
-      },
-    });
-
-    // Get or create destination stock level
-    let toStockLevel = await tx.warehouseStock.findUnique({
-      where: { productId_warehouseId: { productId, warehouseId: toWarehouseId } },
-    });
-    if (!toStockLevel) {
-      toStockLevel = await tx.warehouseStock.create({
-        data: { productId, warehouseId: toWarehouseId, quantityOnHand: 0, quantityReserved: 0 },
-      });
-    }
-
-    // In movement
-    const inMovement = await tx.stockMovement.create({
-      data: {
-        productId,
-        warehouseId: toWarehouseId,
-        movementType: 'TRANSFER',
-        quantity,
-        unitCost: unitCost || product.costPrice,
-        referenceDocument,
-        notes: notes ? `${notes} (Transfer in)` : 'Transfer in',
-      },
-    });
-
-    // Update destination stock level
-    await tx.warehouseStock.update({
-      where: { id: toStockLevel.id },
-      data: { quantityOnHand: { increment: quantity } },
-    });
-
-    return { outMovement, inMovement };
-  });
-
-  res.status(201).json({ data: movements });
+  res.status(201).json({ data: { outMovement: result.outMovement, inMovement: result.inMovement }, fromStockLevel: result.fromStockLevel, toStockLevel: result.toStockLevel });
 }));
 
 // GET /api/inventory/stock-levels (Current stock across all warehouses)
@@ -381,6 +232,69 @@ router.get('/stock-levels', authenticateToken, validateQuery(z.object({
       totalPages: Math.ceil(total / limit),
     },
   });
+}));
+
+// POST /api/inventory/reserve
+router.post('/reserve', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN', 'INVENTORY_MANAGER', 'SALES_MANAGER'), validateBody(z.object({
+  sourceType: z.nativeEnum(ReservationSource),
+  sourceDocumentId: z.string().uuid(),
+  sourceLineId: z.string().uuid().optional(),
+  productId: z.string().uuid(),
+  warehouseId: z.string().uuid(),
+  binId: z.string().uuid().optional(),
+  quantity: z.number().positive(),
+  idempotencyKey: z.string().optional(),
+})), asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+  const { sourceType, sourceDocumentId, sourceLineId, productId, warehouseId, binId, quantity, idempotencyKey } = req.body;
+  const result = await prisma.$transaction(async (tx) => {
+    return inventoryService.reserveStock(tx, {
+      organizationId: req.user!.organizationId,
+      sourceType,
+      sourceDocumentId,
+      sourceLineId,
+      productId,
+      warehouseId,
+      binId,
+      quantity: new Prisma.Decimal(quantity),
+      idempotencyKey,
+    });
+  });
+  res.status(201).json({ data: result });
+}));
+
+// POST /api/inventory/reservations/:id/release
+router.post('/reservations/:id/release', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN', 'INVENTORY_MANAGER', 'SALES_MANAGER'), validateParams(z.object({ id: z.string().uuid() })), validateBody(z.object({
+  releaseReason: z.string().min(1),
+})), asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+  const result = await prisma.$transaction(async (tx) => {
+    return inventoryService.releaseReservation(tx, {
+      organizationId: req.user!.organizationId,
+      reservationId: req.params.id,
+      releasedBy: req.user!.userId,
+      releaseReason: req.body.releaseReason,
+    });
+  });
+  res.json({ data: result });
+}));
+
+// GET /api/inventory/valuation
+router.get('/valuation', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN', 'INVENTORY_MANAGER', 'FINANCE_MANAGER', 'ACCOUNTANT'), validateQuery(z.object({
+  productId: z.string().uuid(),
+  warehouseId: z.string().uuid(),
+})), asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+  const { productId, warehouseId } = req.query as { productId: string; warehouseId: string };
+  const result = await prisma.$transaction(async (tx) => {
+    return inventoryService.getValuation(tx, productId, warehouseId, req.user!.organizationId);
+  });
+  res.json({ data: result });
+}));
+
+// POST /api/inventory/reorder-suggestions/generate
+router.post('/reorder-suggestions/generate', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN', 'INVENTORY_MANAGER', 'PROCUREMENT_OFFICER'), asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+  const result = await prisma.$transaction(async (tx) => {
+    return inventoryService.generateReorderSuggestions(tx, req.user!.organizationId);
+  });
+  res.status(201).json({ data: result });
 }));
 
 export default router;

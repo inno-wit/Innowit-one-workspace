@@ -142,6 +142,9 @@ import supplierPaymentRoutes from './routes/supplierPayments';
 import salesRepRoutes from './routes/salesReps';
 import crmAnalyticsRoutes from './routes/crmAnalytics';
 import crmPremiumRoutes from './routes/crmPremium';
+import productionRoutes from './routes/production';
+import salesRoutes from './routes/sales';
+import procurementRoutes from './routes/procurement';
 
 apiRouter.use('/auth', authRoutes);
 apiRouter.use('/organizations', organizationRoutes);
@@ -180,6 +183,9 @@ apiRouter.use('/suppliers', supplierPaymentRoutes);
 apiRouter.use('/sales-reps', salesRepRoutes);
 apiRouter.use('/crm/analytics', crmAnalyticsRoutes);
 apiRouter.use('/crm/premium', crmPremiumRoutes);
+apiRouter.use('/production', productionRoutes);
+apiRouter.use('/sales', salesRoutes);
+apiRouter.use('/procurement', procurementRoutes);
 
 app.use('/api', apiRouter);
 

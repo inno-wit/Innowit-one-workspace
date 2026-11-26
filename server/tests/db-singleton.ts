@@ -48,6 +48,26 @@ export const testState = {
   set initialized(v: boolean) { globalInitFlag.__innowit_db_initialized__ = v; },
 };
 
+// P5-AUD-001: Fail-closed database guard
+export function assertTestDatabaseUrl(url: string | undefined): string {
+  if (!url) {
+    throw new Error(
+      '[P5-AUD-001] DATABASE_URL is not set. ' +
+      'Set DATABASE_URL=postgresql://...innowit_one_phase5_test before running tests. ' +
+      'No production fallback is allowed in db-singleton.'
+    );
+  }
+  const dbName = url.split('/').pop()?.split('?')[0] ?? '';
+  if (!dbName.endsWith('_test')) {
+    throw new Error(
+      `[P5-AUD-001] Rejected database "${dbName}". ` +
+      'db-singleton: DATABASE_URL database name must end with "_test". ' +
+      'Production database "innowit_one" is blocked.'
+    );
+  }
+  return url;
+}
+
 export async function initializeTestDatabase(): Promise<void> {
   if (testState.initialized) {
     console.log('[db-singleton] Already initialized, skipping');
@@ -58,7 +78,8 @@ export async function initializeTestDatabase(): Promise<void> {
   testState.initialized = true;
   console.log('[db-singleton] Initializing test database...');
 
-  testDbUrl = process.env.DATABASE_URL || 'postgresql://postgres:postgres@localhost:5432/innowit_one_phase5_test?schema=public';
+  // P5-AUD-001: Fail-closed database guard — require explicit DATABASE_URL ending with _test
+  testDbUrl = assertTestDatabaseUrl(process.env.DATABASE_URL);
   process.env.DATABASE_URL = testDbUrl;
 
   // Ensure connection
@@ -188,6 +209,29 @@ async function cleanGlobalTestData(prisma: PrismaClient) {
   await prisma.customFieldValue.deleteMany({ where: { organizationId: { in: testOrgIds } } });
   await prisma.customFieldDefinition.deleteMany({ where: { organizationId: { in: testOrgIds } } });
   await prisma.dealStageHistory.deleteMany({ where: { organizationId: { in: testOrgIds } } });
+  // Clean Phase 5 procurement, sales fulfillment, inventory, and production test data
+  await prisma.threeWayMatch.deleteMany({ where: { organizationId: { in: testOrgIds } } });
+  await prisma.gRNItem.deleteMany({ where: { grn: { organizationId: { in: testOrgIds } } } });
+  await prisma.goodsReceiptNote.deleteMany({ where: { organizationId: { in: testOrgIds } } });
+  await prisma.supplierQuoteItem.deleteMany({ where: { quote: { rfq: { organizationId: { in: testOrgIds } } } } });
+  await prisma.supplierQuote.deleteMany({ where: { rfq: { organizationId: { in: testOrgIds } } } });
+  await prisma.rFQItem.deleteMany({ where: { rfq: { organizationId: { in: testOrgIds } } } });
+  await prisma.rFQ.deleteMany({ where: { organizationId: { in: testOrgIds } } });
+  await prisma.purchaseOrderItem.deleteMany({ where: { purchaseOrder: { organizationId: { in: testOrgIds } } } });
+  await prisma.purchaseOrder.deleteMany({ where: { organizationId: { in: testOrgIds } } });
+  await prisma.requisitionItem.deleteMany({ where: { requisition: { organizationId: { in: testOrgIds } } } });
+  await prisma.purchaseRequisition.deleteMany({ where: { organizationId: { in: testOrgIds } } });
+  await prisma.shipmentLine.deleteMany({ where: { shipment: { organizationId: { in: testOrgIds } } } });
+  await prisma.shipment.deleteMany({ where: { organizationId: { in: testOrgIds } } });
+  await prisma.salesOrderAllocation.deleteMany({ where: { organizationId: { in: testOrgIds } } });
+  await prisma.stockMovement.deleteMany({ where: { product: { organizationId: { in: testOrgIds } } } });
+  await prisma.reservation.deleteMany({ where: { organizationId: { in: testOrgIds } } });
+  await prisma.reorderSuggestion.deleteMany({ where: { organizationId: { in: testOrgIds } } });
+  await prisma.reorderRule.deleteMany({ where: { organizationId: { in: testOrgIds } } });
+  await prisma.productCostLayer.deleteMany({ where: { organizationId: { in: testOrgIds } } });
+  await prisma.warehouseStock.deleteMany({ where: { product: { organizationId: { in: testOrgIds } } } });
+  await prisma.bin.deleteMany({ where: { organizationId: { in: testOrgIds } } });
+  await prisma.warehouse.deleteMany({ where: { organizationId: { in: testOrgIds } } });
   await prisma.salesOrderItem.deleteMany({ where: { salesOrder: { organizationId: { in: testOrgIds } } } });
   await prisma.salesOrder.deleteMany({ where: { organizationId: { in: testOrgIds } } });
   await prisma.quotationItem.deleteMany({ where: { quotation: { organizationId: { in: testOrgIds } } } });

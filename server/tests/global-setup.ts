@@ -21,8 +21,29 @@ export const testState = {
   otherChannelId: '',
 };
 
+// P5-AUD-001: Fail-closed database guard — never connect to production innowit_one
+export function assertTestDatabaseUrl(url: string | undefined): string {
+  if (!url) {
+    throw new Error(
+      '[P5-AUD-001] DATABASE_URL is not set. ' +
+      'Set DATABASE_URL to innowit_one_phase5_test before running tests. ' +
+      'Refusing to fall back to any default to prevent production data loss.'
+    );
+  }
+  // Extract database name from connection string (after last / and before ?)
+  const dbName = url.split('/').pop()?.split('?')[0] ?? '';
+  if (!dbName.endsWith('_test')) {
+    throw new Error(
+      `[P5-AUD-001] Rejected database "${dbName}". ` +
+      'Test database name must end with "_test" (e.g. innowit_one_phase5_test). ' +
+      'Set DATABASE_URL explicitly. Production database "innowit_one" is never allowed in tests.'
+    );
+  }
+  return url;
+}
+
 export default async function globalSetup() {
-  const testDbUrl = process.env.DATABASE_URL || 'postgresql://postgres:postgres@localhost:5432/innowit_one?schema=public';
+  const testDbUrl = assertTestDatabaseUrl(process.env.DATABASE_URL);
   process.env.DATABASE_URL = testDbUrl;
 
   prisma = new PrismaClient({

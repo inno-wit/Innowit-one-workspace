@@ -14,10 +14,30 @@ let testDbUrl: string;
 // The user already has PostgreSQL running with the innowit_one database
 // We'll use a separate test schema or clean up after each test
 
+// P5-AUD-001: Fail-closed database guard
+export function assertTestDatabaseUrl(url: string | undefined): string {
+  if (!url) {
+    throw new Error(
+      '[P5-AUD-001] DATABASE_URL is not set. ' +
+      'Set DATABASE_URL to innowit_one_phase5_test before running integration tests. ' +
+      'No production fallback is ever allowed.'
+    );
+  }
+  const dbName = url.split('/').pop()?.split('?')[0] ?? '';
+  if (!dbName.endsWith('_test')) {
+    throw new Error(
+      `[P5-AUD-001] Rejected database "${dbName}". ` +
+      'Integration test database name must end with "_test". ' +
+      'Production database "innowit_one" is blocked.'
+    );
+  }
+  return url;
+}
+
 export async function setupTestDatabase(): Promise<{ prisma: PrismaClient; dbUrl: string }> {
-  // Use existing DATABASE_URL from environment
-  testDbUrl = process.env.DATABASE_URL || 'postgresql://postgres:postgres@localhost:5432/innowit_one?schema=public';
-  
+  // P5-AUD-001: Require explicit DATABASE_URL ending with _test — no production fallback
+  testDbUrl = assertTestDatabaseUrl(process.env.DATABASE_URL);
+
   // Set for Prisma
   process.env.DATABASE_URL = testDbUrl;
 
