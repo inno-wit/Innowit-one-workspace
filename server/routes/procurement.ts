@@ -7,6 +7,7 @@ import { AppError, asyncHandler } from '../middleware/errorHandler';
 import { validateBody, validateParams } from '../middleware/validation';
 import { authenticateToken, authorize, AuthenticatedRequest } from '../middleware/auth';
 import * as procurementService from '../services/procurement/procurementService';
+import { IDEMPOTENCY_CONSTRAINTS, withIdempotencyRecovery } from '../utils/idempotency-recovery';
 
 const router = Router();
 
@@ -418,18 +419,23 @@ router.post(
   validateBody(threeWayMatchSchema),
   asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
     const { organizationId, userId } = req.user!;
-    const result = await prisma.$transaction((tx) =>
-      procurementService.runThreeWayMatch(tx, {
-        organizationId,
-        supplierBillId: req.body.supplierBillId,
-        purchaseOrderId: req.body.purchaseOrderId,
-        grnId: req.body.grnId,
-        performedById: userId,
-        priceTolerance:
-          req.body.priceTolerance !== undefined ? new Decimal(req.body.priceTolerance) : undefined,
-        qtyTolerance:
-          req.body.qtyTolerance !== undefined ? new Decimal(req.body.qtyTolerance) : undefined,
-      })
+    const matchInput = {
+      organizationId,
+      supplierBillId: req.body.supplierBillId,
+      purchaseOrderId: req.body.purchaseOrderId,
+      grnId: req.body.grnId,
+      performedById: userId,
+      priceTolerance:
+        req.body.priceTolerance !== undefined ? new Decimal(req.body.priceTolerance) : undefined,
+      qtyTolerance:
+        req.body.qtyTolerance !== undefined ? new Decimal(req.body.qtyTolerance) : undefined,
+    };
+
+    const result = await withIdempotencyRecovery(
+      prisma,
+      IDEMPOTENCY_CONSTRAINTS.THREE_WAY_MATCH,
+      (tx) => procurementService.runThreeWayMatch(tx, matchInput),
+      (recoveryTx) => procurementService.runThreeWayMatch(recoveryTx, matchInput)
     );
     res.status(201).json({ success: true, data: result });
   })

@@ -23,9 +23,7 @@ import * as procurementService from '../services/procurement/procurementService'
 import * as salesService from '../services/sales/salesService';
 import * as productionService from '../services/production/productionService';
 
-const testDbUrl = assertTestDatabaseUrl(
-  process.env.DATABASE_URL || 'postgresql://postgres:postgres@localhost:5432/innowit_one_phase5_test?schema=public'
-);
+const testDbUrl = assertTestDatabaseUrl(process.env.DATABASE_URL);
 
 const prisma = new PrismaClient({
   datasources: { db: { url: testDbUrl } },
@@ -79,6 +77,7 @@ describe('Phase 5 (Waves 5.2–5.5) Real PostgreSQL Integration Suite', () => {
     const wh1 = await prisma.warehouse.create({
       data: {
         branchId,
+        organizationId: orgId,
         name: 'Main Warehouse',
         code: `WH1-${runTag}`,
       },
@@ -88,6 +87,7 @@ describe('Phase 5 (Waves 5.2–5.5) Real PostgreSQL Integration Suite', () => {
     const wh2 = await prisma.warehouse.create({
       data: {
         branchId,
+        organizationId: orgId,
         name: 'Secondary Warehouse',
         code: `WH2-${runTag}`,
       },
@@ -154,6 +154,43 @@ describe('Phase 5 (Waves 5.2–5.5) Real PostgreSQL Integration Suite', () => {
       },
     });
     bomId = bom.id;
+
+    // Create accounts that the mandatory-accounting fallback logic will resolve.
+    // The profile has no mapping columns for the new keys (schema not yet migrated),
+    // so requireMappedAccount falls back to FALLBACK_WHERE search by type/name.
+    await prisma.account.createMany({
+      data: [
+        // AP Control (fallback: controlType SUPPLIER_AP)
+        { organizationId: orgId, accountNumber: '2100', name: 'AP Control', type: 'LIABILITY', controlType: 'SUPPLIER_AP', isPostable: true, isActive: true },
+        // Inventory Asset (fallback: ASSET, name contains 'Inventory' or 'Stock')
+        { organizationId: orgId, accountNumber: '1300', name: 'Inventory Stock', type: 'ASSET', isPostable: true, isActive: true },
+        // Adjustment Gain (fallback: REVENUE)
+        { organizationId: orgId, accountNumber: '4900', name: 'Inventory Adjustment Gain', type: 'REVENUE', isPostable: true, isActive: true },
+        // Adjustment Loss (fallback: EXPENSE)
+        { organizationId: orgId, accountNumber: '5900', name: 'Inventory Adjustment Loss', type: 'EXPENSE', isPostable: true, isActive: true },
+        // WIP (fallback: ASSET, name contains 'WIP' or 'Work In Progress')
+        { organizationId: orgId, accountNumber: '1310', name: 'Work In Progress', type: 'ASSET', isPostable: true, isActive: true },
+        // Finished Goods (fallback: ASSET, name contains 'Finished' or 'Finished Goods')
+        { organizationId: orgId, accountNumber: '1320', name: 'Finished Goods', type: 'ASSET', isPostable: true, isActive: true },
+        // Production Variance Gain (fallback: REVENUE)
+        { organizationId: orgId, accountNumber: '4910', name: 'Production Variance Gain', type: 'REVENUE', isPostable: true, isActive: true },
+        // Production Variance Loss (fallback: EXPENSE)
+        { organizationId: orgId, accountNumber: '5910', name: 'Production Variance Loss', type: 'EXPENSE', isPostable: true, isActive: true },
+        // Default Revenue (fallback: REVENUE)
+        { organizationId: orgId, accountNumber: '4100', name: 'Default Revenue', type: 'REVENUE', isPostable: true, isActive: true },
+        // Default Expense (fallback: EXPENSE)
+        { organizationId: orgId, accountNumber: '5100', name: 'Default Expense', type: 'EXPENSE', isPostable: true, isActive: true },
+        // Default Cash (fallback: ASSET + controlType CASH)
+        { organizationId: orgId, accountNumber: '1000', name: 'Cash on Hand', type: 'ASSET', controlType: 'CASH', isPostable: true, isActive: true },
+        // AR Control (fallback: controlType CUSTOMER_AR)
+        { organizationId: orgId, accountNumber: '1100', name: 'AR Control', type: 'ASSET', controlType: 'CUSTOMER_AR', isPostable: true, isActive: true },
+      ],
+    });
+
+    // Minimal accounting profile (only original schema fields)
+    await prisma.organizationAccountingProfile.create({
+      data: { organizationId: orgId },
+    });
   });
 
   afterAll(async () => {
@@ -201,6 +238,14 @@ describe('Phase 5 (Waves 5.2–5.5) Real PostgreSQL Integration Suite', () => {
     await prisma.product.deleteMany({ where: { organizationId: orgId } });
     await prisma.warehouse.deleteMany({ where: { branchId } });
     await prisma.organizationAccountingProfile.deleteMany({ where: { organizationId: orgId } });
+    await prisma.journalLine.deleteMany({ where: { journalEntry: { organizationId: orgId } } });
+    await prisma.journalEntry.deleteMany({ where: { organizationId: orgId } });
+    // FK order: AccountingPeriod.fiscalYearId -> FiscalYear (onDelete: Restrict),
+    // so dependent periods must be removed before their fiscal year.
+    await prisma.accountingPeriod.deleteMany({ where: { organizationId: orgId } });
+    await prisma.fiscalYear.deleteMany({ where: { organizationId: orgId } });
+    await prisma.account.deleteMany({ where: { organizationId: orgId } });
+    await prisma.documentSequence.deleteMany({ where: { organizationId: orgId } });
     await prisma.user.deleteMany({ where: { organizationId: orgId } });
     await prisma.branch.deleteMany({ where: { organizationId: orgId } });
     await prisma.organization.delete({ where: { id: orgId } });

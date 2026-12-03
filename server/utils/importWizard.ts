@@ -700,6 +700,7 @@ export class LocalStorageImportWizard {
           data: {
             id: resolution === 'CREATE_NEW' ? crypto.randomUUID() : warehouse.id,
             branchId: branch.id,
+            organizationId: branch.organizationId,
             name: warehouse.name,
             code: warehouse.code,
             location: warehouse.location,
@@ -816,6 +817,7 @@ export class LocalStorageImportWizard {
         await prisma.deal.create({
           data: {
             id: resolution === 'CREATE_NEW' ? crypto.randomUUID() : deal.id,
+            organizationId: this.organizationId,
             customerId: customer.id,
             assignedToId: assignee.id,
             title: deal.title,
@@ -880,6 +882,7 @@ export class LocalStorageImportWizard {
         await prisma.task.create({
           data: {
             id: resolution === 'CREATE_NEW' ? crypto.randomUUID() : task.id,
+            organizationId: this.organizationId,
             title: task.title,
             description: task.description,
             priority: task.priority || 'MEDIUM',
@@ -942,6 +945,7 @@ export class LocalStorageImportWizard {
         await prisma.salesOrder.create({
           data: {
             id: resolution === 'CREATE_NEW' ? crypto.randomUUID() : order.id,
+            organizationId: this.organizationId,
             customerId: customer.id,
             orderNumber: order.orderNumber,
             orderStatus: order.orderStatus || 'DRAFT',
@@ -1014,6 +1018,7 @@ export class LocalStorageImportWizard {
         await prisma.salesInvoice.create({
           data: {
             id: resolution === 'CREATE_NEW' ? crypto.randomUUID() : invoice.id,
+            organizationId: this.organizationId,
             branchId: branch.id,
             customerId: customer.id,
             invoiceNumber: invoice.invoiceNumber,
@@ -1079,6 +1084,7 @@ export class LocalStorageImportWizard {
         await prisma.customerPayment.create({
           data: {
             id: resolution === 'CREATE_NEW' ? crypto.randomUUID() : payment.id,
+            organizationId: this.organizationId,
             salesInvoiceId: invoice.id,
             paymentNumber: payment.paymentNumber,
             paymentDate: new Date(payment.paymentDate),
@@ -1161,6 +1167,7 @@ export class LocalStorageImportWizard {
             referenceDocument: movement.referenceDocument,
             notes: movement.notes,
             timestamp: new Date(movement.timestamp),
+            organizationId: warehouse.organizationId,
           },
         });
 

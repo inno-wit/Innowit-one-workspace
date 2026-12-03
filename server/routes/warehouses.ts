@@ -133,7 +133,10 @@ router.post('/', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN', 'INVENTORY
   }
 
   const warehouse = await prisma.warehouse.create({
-    data,
+    data: {
+      ...data,
+      organizationId: req.user!.organizationId,
+    },
     include: {
       branch: { select: { id: true, name: true, branchCode: true } },
       _count: { select: { stockLevels: true, movements: true } },

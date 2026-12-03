@@ -7,10 +7,11 @@ import {
 } from '@prisma/client';
 import { AppError } from '../../middleware/errorHandler';
 import { Decimal } from '@prisma/client/runtime/library';
-import { ZERO, money, mul } from '../accounting/money';
+import { ZERO, money, mul, dec } from '../accounting/money';
 import * as inventoryService from '../inventory/inventoryService';
 import * as arService from '../accounting/arService';
 import { emitDomainEvent } from '../accounting/audit';
+import { canonicalizeShipmentPayloadHash } from '../../utils/canonical-payload';
 
 /**
  * Sales Service — Phase 5 Wave 5.4 (Sales Fulfillment)
@@ -68,8 +69,11 @@ export async function allocateSalesOrder(
     throw new AppError(404, 'SALES_ORDER_NOT_FOUND', 'Sales order not found');
   }
 
-  if (so.orderStatus !== OrderStatus.APPROVED) {
-    throw new AppError(400, 'INVALID_STATUS', 'Can only allocate approved sales orders');
+  if (
+    so.orderStatus !== OrderStatus.APPROVED &&
+    so.orderStatus !== OrderStatus.PARTIALLY_ALLOCATED
+  ) {
+    throw new AppError(400, 'INVALID_STATUS', 'Can only allocate approved or partially allocated sales orders');
   }
 
   // ── Validate allocation lines against SO items ──
@@ -119,7 +123,7 @@ export async function allocateSalesOrder(
       organizationId,
       sourceType: ReservationSource.SALES_ORDER,
       sourceDocumentId: salesOrderId,
-      sourceLineId: soLine.id,
+      sourceLineId: allocation.id,
       productId: line.productId,
       warehouseId,
       quantity: line.quantity,
@@ -127,12 +131,18 @@ export async function allocateSalesOrder(
     reservations.push(reservation);
   }
 
-  // ── Update SO status ──
-  const allLinesAllocated = so.items.every((soLine) => {
-    const allocLine = lines.find((l) => l.productId === soLine.productId);
-    const allocatedQty = allocLine?.quantity || ZERO;
-    return money(soLine.quantity).minus(allocatedQty).lessThanOrEqualTo(ZERO);
-  });
+  // ── Update SO status using cumulative allocations ──
+  const allLinesAllocated = (
+    await Promise.all(
+      so.items.map(async (soLine) => {
+        const agg = await tx.salesOrderAllocation.aggregate({
+          where: { salesOrderLineId: soLine.id },
+          _sum: { quantity: true },
+        });
+        return money(soLine.quantity).minus(money(agg._sum.quantity || 0)).lessThanOrEqualTo(ZERO);
+      })
+    )
+  ).every(Boolean);
 
   await tx.salesOrder.update({
     where: { id: salesOrderId },
@@ -174,6 +184,7 @@ export async function shipSalesOrder(
     trackingNumber?: string;
     carrier?: string;
     shippedBy: string;
+    idempotencyKey?: string;
   }
 ): Promise<ShipmentResult> {
   const {
@@ -185,7 +196,75 @@ export async function shipSalesOrder(
     trackingNumber,
     carrier,
     shippedBy,
+    idempotencyKey,
   } = input;
+
+  // Serialize concurrent shipments per SalesOrder under READ COMMITTED so
+  // idempotency replay and shipped-quantity checks cannot race between findFirst
+  // and shipmentLine.aggregate.
+  if (typeof tx.$queryRaw === 'function') {
+    await tx.$queryRaw`
+      SELECT id FROM "SalesOrder"
+      WHERE id = ${salesOrderId} AND "organizationId" = ${organizationId}
+      FOR UPDATE
+    `;
+  }
+
+  // ── Idempotency check ──
+  if (idempotencyKey) {
+    const existing = await tx.shipment.findFirst({
+      where: {
+        organizationId,
+        OR: [{ idempotencyKey }, { referenceDocument: idempotencyKey }],
+      },
+      include: { lines: true },
+    });
+    if (existing) {
+      // Verify the found shipment's salesOrderId matches
+      if (existing.salesOrderId !== salesOrderId) {
+        throw new AppError(
+          409,
+          'IDEMPOTENCY_CONFLICT',
+          `Shipment already exists for organization ${organizationId} with idempotencyKey ${idempotencyKey} but for a different sales order ${existing.salesOrderId}`
+        );
+      }
+      // Verify lines match: compare productIds + quantities shipped so far (value-based, not reference)
+      const existingLineProducts = new Set(
+        existing.lines.map((l) => l.productId)
+      );
+      const inputProductIds = new Set(lines.map((l) => l.productId));
+      if (existingLineProducts.size !== inputProductIds.size ||
+          ![...existingLineProducts].every(p => inputProductIds.has(p))) {
+        throw new AppError(
+          409,
+          'IDEMPOTENCY_CONFLICT',
+          `Idempotency key ${idempotencyKey} has different product payload than requested`
+        );
+      }
+      // Verify quantities match per product (Decimal value equality, not reference)
+      for (const line of lines) {
+        const existingLine = existing.lines.find((l) => l.productId === line.productId);
+        if (!existingLine) {
+          throw new AppError(
+            409,
+            'IDEMPOTENCY_CONFLICT',
+            `Idempotency key ${idempotencyKey} missing product ${line.productId}`
+          );
+        }
+        if (!dec(existingLine.quantity).equals(line.quantity)) {
+          throw new AppError(
+            409,
+            'IDEMPOTENCY_CONFLICT',
+            `Idempotency key ${idempotencyKey} has different quantity for ${line.productId}: expected ${existingLine.quantity}, got ${line.quantity}`
+          );
+        }
+      }
+      // Return existing shipment result — no second stock issue
+      return { shipment: existing, inventoryMovements: [] };
+    }
+    // Not found: proceed, set referenceDocument to the idempotencyKey
+    // We'll override referenceDocument below
+  }
 
   // ── Load SO with items ──
   const so = await tx.salesOrder.findFirst({
@@ -233,20 +312,36 @@ export async function shipSalesOrder(
 
   const inventoryMovements: any[] = [];
 
+  const shipmentPayloadHash = idempotencyKey
+    ? canonicalizeShipmentPayloadHash({
+        salesOrderId,
+        warehouseId: so.warehouseId ?? '',
+        lines: lines.map((l) => ({
+          productId: l.productId,
+          quantity: l.quantity,
+          batchId: l.batchId,
+          serialNumbers: l.serialNumbers,
+        })),
+      })
+    : null;
+
   // ── Create shipment header with lines ──
+  // Use idempotencyKey as referenceDocument if provided, otherwise fall back to original referenceDocument
+  const effectiveReferenceDocument = idempotencyKey || referenceDocument || null;
   const shipment = await tx.shipment.create({
     data: {
       organizationId,
       salesOrderId,
       warehouseId: so.warehouseId,
       shipmentNumber: `SHIP-${Date.now()}`,
-      referenceDocument: referenceDocument || null,
+      referenceDocument: effectiveReferenceDocument,
       notes: notes || null,
       trackingNumber: trackingNumber || null,
       carrier: carrier || null,
       shippedBy,
       shippedAt: new Date(),
       status: ShipmentStatus.POSTED,
+      ...(idempotencyKey ? { idempotencyKey, payloadHash: shipmentPayloadHash } : {}),
       lines: {
         create: lines.map((line) => ({
           productId: line.productId,
@@ -281,6 +376,9 @@ export async function shipSalesOrder(
       });
     }
 
+    const movementIdempotencyKey = idempotencyKey
+      ? `${idempotencyKey}:${line.productId}`
+      : `ship:${shipment.id}:${line.productId}`;
     const movement = await inventoryService.createStockMovement(tx, {
       organizationId,
       productId: line.productId,
@@ -288,22 +386,29 @@ export async function shipSalesOrder(
       movementType: StockMovementType.ISSUE,
       quantity: line.quantity,
       unitCost: undefined, // FIFO layers provide cost
-      referenceDocument: referenceDocument || `SHIP-${shipment.id}`,
+      referenceDocument: idempotencyKey || referenceDocument || `SHIP-${shipment.id}`,
       notes: notes ? `${notes} (Shipment)` : 'Sales order shipment',
       valuationMethod: undefined, // defaults to FIFO
       batchId: line.batchId,
       serialNumbers: line.serialNumbers,
       createdBy: shippedBy,
+      idempotencyKey: movementIdempotencyKey,
     });
     inventoryMovements.push(movement);
   }
 
-  // ── Update SO status ──
-  const allLinesShipped = so.items.every((soLine) => {
-    const shipLine = lines.find((l) => l.productId === soLine.productId);
-    const shippedQty = money(shipLine?.quantity || 0);
-    return shippedQty.greaterThanOrEqualTo(soLine.quantity);
-  });
+  // ── Update SO status using cumulative shipped quantities ──
+  const allLinesShipped = (
+    await Promise.all(
+      so.items.map(async (soLine) => {
+        const agg = await tx.shipmentLine.aggregate({
+          where: { salesOrderId, productId: soLine.productId },
+          _sum: { quantity: true },
+        });
+        return money(agg._sum.quantity || 0).greaterThanOrEqualTo(soLine.quantity);
+      })
+    )
+  ).every(Boolean);
 
   await tx.salesOrder.update({
     where: { id: salesOrderId },

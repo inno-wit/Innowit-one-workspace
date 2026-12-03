@@ -20,8 +20,22 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import jwt from 'jsonwebtoken';
 import dotenv from 'dotenv';
+import { assertTestDatabaseUrlStrict, describeTarget } from './db-target';
 
-dotenv.config();
+/**
+ * Load test environment explicitly from .env.test only — no fallback to .env.
+ * This ensures the Phase 1 integration suite never silently resolves to production.
+ */
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const envTestPath = path.join(repoRoot, '.env.test');
+dotenv.config({ path: envTestPath });
+
+/**
+ * P5-AUD-001: Fail-closed guard — abort BEFORE constructing any PrismaClient
+ * if the target is not exactly innowit_one_phase5_test.
+ */
+const verifiedUrl = assertTestDatabaseUrlStrict();
+console.log(`[P5-AUD-001] Database target verified: ${describeTarget(verifiedUrl)}`);
 
 /**
  * KNOWN DEFECT WORKAROUND (documented): as shipped, /api/auth/login is behind
@@ -42,7 +56,9 @@ function mintToken(user: { id: string; organizationId: string; branchId: string 
 const __filename = fileURLToPath(import.meta.url);
 const REPO_ROOT = path.resolve(path.dirname(__filename), '..', '..');
 
-const prisma = new PrismaClient();
+const prisma = new PrismaClient({
+  datasources: { db: { url: verifiedUrl } },
+});
 const BASE = 'http://127.0.0.1:3101';
 
 interface TestResult {
@@ -184,6 +200,38 @@ async function setupFixtures() {
   FIX.accountAr = await prisma.account.findFirst({ where: { organizationId: FIX.orgA.id, accountNumber: '1100' } });
   FIX.accountRevenue = await prisma.account.findFirst({ where: { organizationId: FIX.orgA.id, accountNumber: '4000' } });
   FIX.accountVat = await prisma.account.findFirst({ where: { organizationId: FIX.orgA.id, accountNumber: '2200' } });
+  const accountCash = await prisma.account.findFirst({ where: { organizationId: FIX.orgA.id, accountNumber: '1000' } });
+  const accountVatIn = await prisma.account.findFirst({ where: { organizationId: FIX.orgA.id, accountNumber: '1400' } });
+  const accountAp = await prisma.account.findFirst({ where: { organizationId: FIX.orgA.id, accountNumber: '2000' } });
+  const accountRetained = await prisma.account.findFirst({ where: { organizationId: FIX.orgA.id, accountNumber: '3100' } });
+  const accountExpense = await prisma.account.findFirst({ where: { organizationId: FIX.orgA.id, accountNumber: '5000' } });
+
+  if (FIX.accountAr && FIX.accountRevenue && FIX.accountVat) {
+    await prisma.organizationAccountingProfile.upsert({
+      where: { organizationId: FIX.orgA.id },
+      update: {
+        arControlAccountId: FIX.accountAr.id,
+        apControlAccountId: accountAp?.id ?? null,
+        vatOutputAccountId: FIX.accountVat.id,
+        vatInputAccountId: accountVatIn?.id ?? null,
+        retainedEarningsAccountId: accountRetained?.id ?? null,
+        defaultRevenueAccountId: FIX.accountRevenue.id,
+        defaultExpenseAccountId: accountExpense?.id ?? null,
+        defaultCashAccountId: accountCash?.id ?? null,
+      },
+      create: {
+        organizationId: FIX.orgA.id,
+        arControlAccountId: FIX.accountAr.id,
+        apControlAccountId: accountAp?.id ?? null,
+        vatOutputAccountId: FIX.accountVat.id,
+        vatInputAccountId: accountVatIn?.id ?? null,
+        retainedEarningsAccountId: accountRetained?.id ?? null,
+        defaultRevenueAccountId: FIX.accountRevenue.id,
+        defaultExpenseAccountId: accountExpense?.id ?? null,
+        defaultCashAccountId: accountCash?.id ?? null,
+      },
+    });
+  }
 
   // Baseline org A data
   const custCode = 'AUD-CUST-001';
@@ -692,7 +740,7 @@ async function suiteEtims() {
     if (pendingBefore > 0) {
       const proc = spawn(process.execPath, [path.join(REPO_ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs'), 'server/workers/etimsWorker.ts'], {
         cwd: REPO_ROOT,
-        env: { ...process.env, ETIMS_SANDBOX_URL: 'http://127.0.0.1:9/unreachable-kra' },
+        env: { ...process.env, DATABASE_URL: verifiedUrl, ETIMS_SANDBOX_URL: 'http://127.0.0.1:9/unreachable-kra' },
         stdio: 'ignore',
       });
       await new Promise((r) => setTimeout(r, 8000));
@@ -716,7 +764,7 @@ async function main() {
   console.log('Spawning dedicated server on :3101 ...');
   serverProc = spawn(process.execPath, [path.join(REPO_ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs'), 'server/index.ts'], {
     cwd: REPO_ROOT,
-    env: { ...process.env, PORT: '3101', HOST: '127.0.0.1', RATE_LIMIT_MAX_REQUESTS: '100000', NODE_ENV: 'development' },
+    env: { ...process.env, DATABASE_URL: verifiedUrl, PORT: '3101', HOST: '127.0.0.1', RATE_LIMIT_MAX_REQUESTS: '100000', NODE_ENV: 'development' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const serverLog: string[] = [];

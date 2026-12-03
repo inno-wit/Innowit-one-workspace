@@ -1,5 +1,4 @@
 import { Router, Response } from 'express';
-import { PrismaClient } from '@prisma/client';
 import { AppError, asyncHandler } from '../middleware/errorHandler';
 import { validateBody, validateQuery, validateParams } from '../middleware/validation';
 import { authenticateToken, authorize, AuthenticatedRequest } from '../middleware/auth';
@@ -7,9 +6,10 @@ import { z } from 'zod';
 import { Decimal } from '@prisma/client/runtime/library';
 import * as salesService from '../services/sales/salesService';
 import * as arService from '../services/accounting/arService';
+import { prisma } from '../prisma';
+import { IDEMPOTENCY_CONSTRAINTS, withIdempotencyRecovery } from '../utils/idempotency-recovery';
 
 const router = Router();
-const prisma = new PrismaClient();
 
 // ── Authentication required on all routes ──
 router.use(authenticateToken);
@@ -51,6 +51,7 @@ const shipSalesOrderSchema = z.object({
   notes: z.string().optional(),
   trackingNumber: z.string().optional(),
   carrier: z.string().optional(),
+  idempotencyKey: z.string().optional(),
 });
 
 const postInvoiceSchema = z.object({
@@ -130,6 +131,7 @@ router.get(
         items: { include: { product: true } },
         allocations: true,
         shipments: { include: { lines: true } },
+        invoice: { select: { id: true, invoiceNumber: true, status: true, totalAmount: true } },
       },
     });
 
@@ -149,6 +151,23 @@ router.post(
   asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
     const { organizationId, userId } = req.user!;
     const { customerId, warehouseId, items, expectedDate, notes } = req.body;
+
+    // Validate tenant ownership of customer, warehouse, and products
+    const [customer, warehouse] = await Promise.all([
+      prisma.customer.findFirst({ where: { id: customerId, organizationId }, select: { id: true } }),
+      prisma.warehouse.findFirst({ where: { id: warehouseId, branch: { organizationId } }, select: { id: true } }),
+    ]);
+    if (!customer) throw new AppError(404, 'CUSTOMER_NOT_FOUND', 'Customer not found in this organization');
+    if (!warehouse) throw new AppError(404, 'WAREHOUSE_NOT_FOUND', 'Warehouse not found in this organization');
+
+    const uniqueProductIds = Array.from(new Set(items.map((i: any) => i.productId))) as string[];
+    const products = await prisma.product.findMany({
+      where: { id: { in: uniqueProductIds }, organizationId },
+      select: { id: true },
+    });
+    if (products.length !== uniqueProductIds.length) {
+      throw new AppError(400, 'INVALID_PRODUCT', 'One or more products not found in this organization');
+    }
 
     const computedItems = items.map((item: any) => {
       const qty = new Decimal(item.quantity);
@@ -214,29 +233,68 @@ router.put(
     }
 
     const updateData: any = {};
-    if (req.body.customerId) updateData.customerId = req.body.customerId;
-    if (req.body.warehouseId) updateData.warehouseId = req.body.warehouseId;
+    if (req.body.customerId) {
+      const customer = await prisma.customer.findFirst({
+        where: { id: req.body.customerId, organizationId },
+        select: { id: true },
+      });
+      if (!customer) throw new AppError(404, 'CUSTOMER_NOT_FOUND', 'Customer not found in this organization');
+      updateData.customerId = req.body.customerId;
+    }
+    if (req.body.warehouseId) {
+      const warehouse = await prisma.warehouse.findFirst({
+        where: { id: req.body.warehouseId, branch: { organizationId } },
+        select: { id: true },
+      });
+      if (!warehouse) throw new AppError(404, 'WAREHOUSE_NOT_FOUND', 'Warehouse not found in this organization');
+      updateData.warehouseId = req.body.warehouseId;
+    }
     if (req.body.expectedDate !== undefined) updateData.expectedDate = req.body.expectedDate ? new Date(req.body.expectedDate) : null;
     if (req.body.notes !== undefined) updateData.notes = req.body.notes;
 
     if (req.body.items) {
-      // Replace all items
-      await prisma.salesOrderItem.deleteMany({ where: { salesOrderId: req.params.id } });
-      updateData.items = {
-        create: req.body.items.map((item: any) => ({
+      const uniqueProductIds = Array.from(new Set(req.body.items.map((i: any) => i.productId))) as string[];
+      const products = await prisma.product.findMany({
+        where: { id: { in: uniqueProductIds }, organizationId },
+        select: { id: true },
+      });
+      if (products.length !== uniqueProductIds.length) {
+        throw new AppError(400, 'INVALID_PRODUCT', 'One or more products not found in this organization');
+      }
+
+      const computedItems = req.body.items.map((item: any) => {
+        const qty = new Decimal(item.quantity);
+        const price = new Decimal(item.unitPrice);
+        const taxRate = new Decimal(item.taxRate ?? 0);
+        const subtotal = qty.mul(price);
+        const tax = subtotal.mul(taxRate).div(100);
+        const lineTotal = subtotal.plus(tax);
+        return {
           productId: item.productId,
-          quantity: new Decimal(item.quantity),
-          unitPrice: new Decimal(item.unitPrice),
-          taxRate: new Decimal(item.taxRate || 0),
+          quantity: qty,
+          unitPrice: price,
+          taxRate,
+          totalAmount: lineTotal,
           description: item.description || null,
-        })),
-      };
+        };
+      });
+
+      updateData.totalAmount = computedItems.reduce(
+        (sum: Decimal, item: any) => sum.plus(item.totalAmount),
+        new Decimal(0)
+      );
+      updateData.items = { create: computedItems };
     }
 
-    const updated = await prisma.salesOrder.update({
-      where: { id: req.params.id },
-      data: updateData,
-      include: { customer: true, items: { include: { product: true } } },
+    const updated = await prisma.$transaction(async (tx) => {
+      if (req.body.items) {
+        await tx.salesOrderItem.deleteMany({ where: { salesOrderId: req.params.id } });
+      }
+      return tx.salesOrder.update({
+        where: { id: req.params.id },
+        data: updateData,
+        include: { customer: true, items: { include: { product: true } } },
+      });
     });
 
     res.json({ success: true, data: updated });
@@ -315,25 +373,31 @@ router.post(
   validateBody(shipSalesOrderSchema),
   asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
     const { organizationId, userId } = req.user!;
-    const { lines, referenceDocument, notes, trackingNumber, carrier } = req.body;
+    const { lines, referenceDocument, notes, trackingNumber, carrier, idempotencyKey } = req.body;
 
-    const result = await prisma.$transaction(async (tx) => {
-      return salesService.shipSalesOrder(tx, {
-        organizationId,
-        salesOrderId: req.params.id,
-        lines: lines.map((line: any) => ({
-          productId: line.productId,
-          quantity: new Decimal(line.quantity),
-          batchId: line.batchId,
-          serialNumbers: line.serialNumbers,
-        })),
-        referenceDocument,
-        notes,
-        trackingNumber,
-        carrier,
-        shippedBy: userId,
-      });
-    });
+    const shipInput = {
+      organizationId,
+      salesOrderId: req.params.id,
+      lines: lines.map((line: any) => ({
+        productId: line.productId,
+        quantity: new Decimal(line.quantity),
+        batchId: line.batchId,
+        serialNumbers: line.serialNumbers,
+      })),
+      referenceDocument,
+      notes,
+      trackingNumber,
+      carrier,
+      shippedBy: userId,
+      idempotencyKey,
+    };
+
+    const result = await withIdempotencyRecovery(
+      prisma,
+      idempotencyKey ? IDEMPOTENCY_CONSTRAINTS.SHIPMENT : null,
+      (tx) => salesService.shipSalesOrder(tx, shipInput),
+      (recoveryTx) => salesService.shipSalesOrder(recoveryTx, shipInput)
+    );
 
     res.status(201).json({ success: true, data: result });
   })

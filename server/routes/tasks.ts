@@ -129,8 +129,8 @@ router.get('/:id', authenticateToken, validateParams(taskParamsSchema), asyncHan
     where: { id },
     include: {
       assignedTo: { select: { id: true, fullName: true, email: true } },
-      customer: { select: { id: true, name: true, customerCode: true, email: true, phone: true } },
-      deal: { select: { id: true, title: true, stage: true, customer: { select: { id: true, name: true } } } },
+      customer: { select: { id: true, organizationId: true, name: true, customerCode: true, email: true, phone: true } },
+      deal: { select: { id: true, title: true, stage: true, customer: { select: { id: true, organizationId: true, name: true } } } },
     },
   });
 

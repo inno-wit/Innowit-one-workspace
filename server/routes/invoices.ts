@@ -307,6 +307,7 @@ router.post('/', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN', 'FINANCE_M
                   unitCost: product.costPrice,
                   referenceDocument: data.invoiceNumber,
                   notes: `Sale from invoice ${data.invoiceNumber}`,
+                  organizationId: req.user!.organizationId,
                 },
               });
             }

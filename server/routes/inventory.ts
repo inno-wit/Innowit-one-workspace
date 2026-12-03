@@ -6,6 +6,7 @@ import { authenticateToken, AuthenticatedRequest, authorize, UserRole } from '..
 import { validateBody, validateParams, validateQuery } from '../middleware/validation';
 import { asyncHandler, AppError } from '../middleware/errorHandler';
 import * as inventoryService from '../services/inventory/inventoryService';
+import { IDEMPOTENCY_CONSTRAINTS, withIdempotencyRecovery } from '../utils/idempotency-recovery';
 
 const router = Router();
 
@@ -17,6 +18,7 @@ const createStockMovementSchema = z.object({
   unitCost: z.number().nonnegative('Unit cost must be non-negative'),
   referenceDocument: z.string().optional(),
   notes: z.string().optional(),
+  idempotencyKey: z.string().optional(),
 });
 
 const movementParamsSchema = z.object({
@@ -135,19 +137,25 @@ router.post('/movements', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN', '
     throw new AppError(403, 'FORBIDDEN', 'Access denied to this warehouse');
   }
 
-  const result = await prisma.$transaction(async (tx) => {
-    return inventoryService.createStockMovement(tx, {
-      organizationId: req.user!.organizationId,
-      productId: data.productId,
-      warehouseId: data.warehouseId,
-      movementType: data.movementType as StockMovementType,
-      quantity: new Prisma.Decimal(data.quantity),
-      unitCost: data.unitCost !== undefined ? new Prisma.Decimal(data.unitCost) : undefined,
-      referenceDocument: data.referenceDocument,
-      notes: data.notes,
-      createdBy: req.user!.userId,
-    });
-  });
+  const movementInput = {
+    organizationId: req.user!.organizationId,
+    productId: data.productId,
+    warehouseId: data.warehouseId,
+    movementType: data.movementType as StockMovementType,
+    quantity: new Prisma.Decimal(data.quantity),
+    unitCost: data.unitCost !== undefined ? new Prisma.Decimal(data.unitCost) : undefined,
+    referenceDocument: data.referenceDocument,
+    notes: data.notes,
+    idempotencyKey: data.idempotencyKey,
+    createdBy: req.user!.userId,
+  };
+
+  const result = await withIdempotencyRecovery(
+    prisma,
+    data.idempotencyKey ? IDEMPOTENCY_CONSTRAINTS.STOCK_MOVEMENT : null,
+    (tx) => inventoryService.createStockMovement(tx, movementInput),
+    (recoveryTx) => inventoryService.createStockMovement(recoveryTx, movementInput)
+  );
 
   res.status(201).json({ data: result.movement, stockLevel: result.stockLevel });
 }));
@@ -165,20 +173,25 @@ router.post('/transfer', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN', 'I
 })), asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
   const { productId, fromWarehouseId, toWarehouseId, quantity, unitCost, referenceDocument, notes, idempotencyKey } = req.body;
 
-  const result = await prisma.$transaction(async (tx) => {
-    return inventoryService.transferStock(tx, {
-      organizationId: req.user!.organizationId,
-      productId,
-      fromWarehouseId,
-      toWarehouseId,
-      quantity: new Prisma.Decimal(quantity),
-      unitCost: unitCost !== undefined ? new Prisma.Decimal(unitCost) : undefined,
-      referenceDocument,
-      notes,
-      idempotencyKey,
-      createdBy: req.user!.userId,
-    });
-  });
+  const transferInput = {
+    organizationId: req.user!.organizationId,
+    productId,
+    fromWarehouseId,
+    toWarehouseId,
+    quantity: new Prisma.Decimal(quantity),
+    unitCost: unitCost !== undefined ? new Prisma.Decimal(unitCost) : undefined,
+    referenceDocument,
+    notes,
+    idempotencyKey,
+    createdBy: req.user!.userId,
+  };
+
+  const result = await withIdempotencyRecovery(
+    prisma,
+    idempotencyKey ? IDEMPOTENCY_CONSTRAINTS.STOCK_TRANSFER_OPERATION : null,
+    (tx) => inventoryService.transferStock(tx, transferInput),
+    (recoveryTx) => inventoryService.transferStock(recoveryTx, transferInput)
+  );
 
   res.status(201).json({ data: { outMovement: result.outMovement, inMovement: result.inMovement }, fromStockLevel: result.fromStockLevel, toStockLevel: result.toStockLevel });
 }));
@@ -246,19 +259,24 @@ router.post('/reserve', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN', 'IN
   idempotencyKey: z.string().optional(),
 })), asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
   const { sourceType, sourceDocumentId, sourceLineId, productId, warehouseId, binId, quantity, idempotencyKey } = req.body;
-  const result = await prisma.$transaction(async (tx) => {
-    return inventoryService.reserveStock(tx, {
-      organizationId: req.user!.organizationId,
-      sourceType,
-      sourceDocumentId,
-      sourceLineId,
-      productId,
-      warehouseId,
-      binId,
-      quantity: new Prisma.Decimal(quantity),
-      idempotencyKey,
-    });
-  });
+  const reserveInput = {
+    organizationId: req.user!.organizationId,
+    sourceType,
+    sourceDocumentId,
+    sourceLineId,
+    productId,
+    warehouseId,
+    binId,
+    quantity: new Prisma.Decimal(quantity),
+    idempotencyKey,
+  };
+
+  const result = await withIdempotencyRecovery(
+    prisma,
+    idempotencyKey ? IDEMPOTENCY_CONSTRAINTS.RESERVATION : null,
+    (tx) => inventoryService.reserveStock(tx, reserveInput),
+    (recoveryTx) => inventoryService.reserveStock(recoveryTx, reserveInput)
+  );
   res.status(201).json({ data: result });
 }));
 

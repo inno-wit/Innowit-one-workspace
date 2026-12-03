@@ -39,6 +39,9 @@ interface InventoryViewProps {
   warehouseStocks: WarehouseStockRecord[];
   stockMovements: StockMovementRecord[];
   fixedAssets: FixedAssetRecord[];
+  loading?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
   userRole: UserRole;
   userFullName: string;
   onAddProduct: (product: ProductRecord) => void;
@@ -59,6 +62,9 @@ export function InventoryView({
   warehouseStocks,
   stockMovements,
   fixedAssets,
+  loading = false,
+  error = null,
+  onRetry,
   userRole,
   userFullName,
   onAddProduct,
@@ -141,6 +147,26 @@ export function InventoryView({
 
   return (
     <div className="space-y-6">
+      {loading && (
+        <div role="status" className="rounded-lg border border-[#D8E2EC] bg-[#F8FAFC] px-4 py-3 text-xs text-[#334155]">
+          Loading inventory data from backend...
+        </div>
+      )}
+      {!loading && error && (
+        <div role="alert" className="flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800">
+          <span>Failed to load inventory data: {error}</span>
+          {onRetry && (
+            <Button variant="outline" size="sm" onClick={onRetry} className="bg-white text-xs">
+              Retry
+            </Button>
+          )}
+        </div>
+      )}
+      {!loading && !error && products.length === 0 && (
+        <div className="rounded-lg border border-dashed border-[#CBD5E1] bg-white px-4 py-3 text-xs text-[#64748B]">
+          No inventory products found yet. Add a product to populate the catalog.
+        </div>
+      )}
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-[#D8E2EC] pb-5">
         <div>

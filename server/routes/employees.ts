@@ -84,7 +84,7 @@ router.get('/:id', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN', 'HR_MANA
   const employee = await prisma.employee.findUnique({
     where: { id },
     include: {
-      user: { select: { id: true, fullName: true, email: true, isActive: true, role: true, branch: { select: { id: true, name: true } } } },
+      user: { select: { id: true, organizationId: true, fullName: true, email: true, isActive: true, role: true, branch: { select: { id: true, name: true } } } },
       department: { select: { id: true, name: true } },
       payslips: {
         include: {
@@ -114,6 +114,7 @@ router.post('/', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN', 'HR_MANAGE
   // Verify user
   const user = await prisma.user.findUnique({
     where: { id: data.userId },
+    include: { employee: true },
   });
 
   if (!user || user.organizationId !== req.user!.organizationId) {

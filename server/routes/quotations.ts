@@ -100,7 +100,7 @@ router.get('/:id', authenticateToken, validateParams(quotationParamsSchema), asy
     include: {
       deal: { 
         include: { 
-          customer: { select: { id: true, name: true, customerCode: true, email: true, phone: true } } 
+          customer: { select: { id: true, organizationId: true, name: true, customerCode: true, email: true, phone: true } } 
         } 
       },
       salesOrder: { select: { id: true, orderNumber: true, orderStatus: true } },
@@ -116,12 +116,12 @@ router.get('/:id', authenticateToken, validateParams(quotationParamsSchema), asy
     throw new AppError(404, 'NOT_FOUND', 'Quotation not found');
   }
 
-  if (quotation.deal.customer.organizationId !== req.user!.organizationId) {
+  if (quotation.organizationId !== req.user!.organizationId) {
     throw new AppError(403, 'FORBIDDEN', 'Access denied');
   }
 
   const crossBranchRoles: UserRole[] = ['SUPER_ADMIN', 'ADMIN', 'EXECUTIVE', 'SALES_MANAGER', 'FINANCE_MANAGER'];
-  if (!crossBranchRoles.includes(req.user!.role) && quotation.deal.assignedToId !== req.user!.userId) {
+  if (!crossBranchRoles.includes(req.user!.role) && quotation.deal && quotation.deal.assignedToId !== req.user!.userId) {
     throw new AppError(403, 'FORBIDDEN', 'Access denied');
   }
 
@@ -206,19 +206,19 @@ router.put('/:id', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN', 'SALES_M
 
   const quotation = await prisma.quotation.findUnique({
     where: { id },
-    include: { deal: { include: { customer: true } }, items: true },
+    include: { deal: { include: { customer: true } }, items: true, salesOrder: { select: { id: true, orderNumber: true, orderStatus: true } } },
   });
 
   if (!quotation) {
     throw new AppError(404, 'NOT_FOUND', 'Quotation not found');
   }
 
-  if (quotation.deal.customer.organizationId !== req.user!.organizationId) {
+  if (quotation.organizationId !== req.user!.organizationId) {
     throw new AppError(403, 'FORBIDDEN', 'Access denied');
   }
 
   const crossBranchRoles: UserRole[] = ['SUPER_ADMIN', 'ADMIN', 'EXECUTIVE', 'SALES_MANAGER', 'FINANCE_MANAGER'];
-  if (!crossBranchRoles.includes(req.user!.role) && quotation.deal.assignedToId !== req.user!.userId) {
+  if (!crossBranchRoles.includes(req.user!.role) && quotation.deal && quotation.deal.assignedToId !== req.user!.userId) {
     throw new AppError(403, 'FORBIDDEN', 'Access denied');
   }
 
@@ -302,12 +302,16 @@ router.post('/:id/convert-to-order', authenticateToken, authorize('SUPER_ADMIN',
     throw new AppError(404, 'NOT_FOUND', 'Quotation not found');
   }
 
-  if (quotation.deal.customer.organizationId !== req.user!.organizationId) {
+  if (quotation.organizationId !== req.user!.organizationId) {
     throw new AppError(403, 'FORBIDDEN', 'Access denied');
   }
 
   if (quotation.salesOrder) {
     throw new AppError(400, 'ALREADY_CONVERTED', 'Quotation already converted to sales order');
+  }
+
+  if (!quotation.deal) {
+    throw new AppError(400, 'MISSING_DEAL', 'Quotation must be linked to a deal to convert to sales order');
   }
 
   // Check order number uniqueness
@@ -333,7 +337,7 @@ router.post('/:id/convert-to-order', authenticateToken, authorize('SUPER_ADMIN',
           quantity: item.quantity,
           unitPrice: item.unitPrice,
           taxRate: item.taxRate,
-          totalAmount: item.quantity * item.unitPrice * (1 + item.taxRate / 100),
+          totalAmount: Number(item.quantity) * Number(item.unitPrice) * (1 + Number(item.taxRate) / 100),
         })),
       },
     },
@@ -480,7 +484,7 @@ router.delete('/:id', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN', 'SALE
     throw new AppError(404, 'NOT_FOUND', 'Quotation not found');
   }
 
-  if (quotation.deal.customer.organizationId !== req.user!.organizationId) {
+  if (quotation.organizationId !== req.user!.organizationId) {
     throw new AppError(403, 'FORBIDDEN', 'Access denied');
   }
 

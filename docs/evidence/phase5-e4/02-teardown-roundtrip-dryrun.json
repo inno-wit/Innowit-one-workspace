@@ -1,0 +1,21 @@
+{
+  "ok": true,
+  "command": "teardown",
+  "target": {
+    "host": "localhost",
+    "port": "5432",
+    "database": "innowit_one_phase5_test",
+    "user": "postgres",
+    "hasPassword": true
+  },
+  "truncatedTables": 115,
+  "preserved": "_prisma_migrations",
+  "restoredBaselineRows": 20,
+  "totalRowsBefore": 20,
+  "totalRowsAfter": 20,
+  "baselineTotalRows": 20,
+  "restoredToRecordedBaseline": true,
+  "auditLogIdsMatch": true,
+  "mismatches": [],
+  "capturedAt": "2026-12-01T08:58:24.500Z"
+}

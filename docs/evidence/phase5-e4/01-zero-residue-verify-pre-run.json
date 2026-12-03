@@ -1,0 +1,25 @@
+{
+  "ok": true,
+  "command": "verify",
+  "target": {
+    "host": "localhost",
+    "port": "5432",
+    "database": "innowit_one_phase5_test",
+    "user": "postgres",
+    "hasPassword": true
+  },
+  "readOnly": true,
+  "comparedTo": {
+    "capturedAt": "2026-12-01T08:58:08.639Z",
+    "totalRows": 20
+  },
+  "currentTotalRows": 20,
+  "nonZeroTables": {
+    "AuditLog": 20
+  },
+  "auditLogIdsMatch": true,
+  "expectedAuditRows": 20,
+  "actualAuditRows": 20,
+  "mismatches": [],
+  "capturedAt": "2026-12-01T08:58:09.337Z"
+}

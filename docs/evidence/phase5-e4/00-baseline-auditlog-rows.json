@@ -1,0 +1,169 @@
+{
+  "ok": true,
+  "readOnly": true,
+  "database": "innowit_one_phase5_test",
+  "auditLogRowCount": 20,
+  "rows": [
+    {
+      "id": "95d17621-9f73-4448-8595-032d56304423",
+      "action": "POST",
+      "entityType": "JournalEntry",
+      "entityId": "621d403f-bf2d-4447-a667-586b448c7063",
+      "organizationId": "d660d0dc-570d-457f-b74e-965b6091e900",
+      "timestamp": "2026-11-28T04:53:02.328Z"
+    },
+    {
+      "id": "f7b36221-9e56-4dea-9dda-425c640757ea",
+      "action": "POST",
+      "entityType": "JournalEntry",
+      "entityId": "b064c612-57be-408e-a4b0-1e46e4e32838",
+      "organizationId": "9d01b62e-9ec9-473b-960a-e61bb3cbce44",
+      "timestamp": "2026-11-28T04:53:16.572Z"
+    },
+    {
+      "id": "87b87a4f-92e2-4c97-982d-0e8ac6d91859",
+      "action": "POST",
+      "entityType": "JournalEntry",
+      "entityId": "71c5c767-3cf7-484b-b86e-5ecb47d0dd80",
+      "organizationId": "6cab566b-2104-4df4-aef9-7f6897e029f2",
+      "timestamp": "2026-11-28T04:53:43.689Z"
+    },
+    {
+      "id": "1dc36f59-c7ac-422e-b06b-6221732cd416",
+      "action": "POST",
+      "entityType": "JournalEntry",
+      "entityId": "b9e26277-79f0-40b0-85c7-63385ed45a95",
+      "organizationId": "1dcf77ab-94e4-4f0e-b88f-ab359489e077",
+      "timestamp": "2026-11-28T04:54:36.652Z"
+    },
+    {
+      "id": "3fdad48c-afc6-4922-93e9-de73af5a2ffd",
+      "action": "POST",
+      "entityType": "JournalEntry",
+      "entityId": "706624b3-2aaf-4647-8706-d3f74f7358fd",
+      "organizationId": "f8a3c218-d6bc-448f-b38a-76f98566ae6c",
+      "timestamp": "2026-11-28T04:54:51.461Z"
+    },
+    {
+      "id": "91e4c385-b6c5-4314-9d3f-8e660027261a",
+      "action": "POST",
+      "entityType": "JournalEntry",
+      "entityId": "4e5c1d88-4ffb-4d48-8fee-6f7c0b5738af",
+      "organizationId": "c33e644d-e419-4aff-a8f2-9304fb6ee00e",
+      "timestamp": "2026-11-28T04:55:11.759Z"
+    },
+    {
+      "id": "0be2ea45-0f9f-4efd-9128-30d4c04afb8c",
+      "action": "POST",
+      "entityType": "JournalEntry",
+      "entityId": "34a9cd91-09dd-4edf-a333-0c84fd48cb4b",
+      "organizationId": "82156ed2-dfa3-430c-8537-40a6283103d7",
+      "timestamp": "2026-11-28T04:56:49.981Z"
+    },
+    {
+      "id": "4f786ee1-885f-4164-866c-a3a853a37094",
+      "action": "POST",
+      "entityType": "JournalEntry",
+      "entityId": "5b02dcb9-5460-4ef5-8216-f34e96f2df67",
+      "organizationId": "6611a2cf-4115-42b7-9cf3-157a71372794",
+      "timestamp": "2026-11-28T04:57:34.830Z"
+    },
+    {
+      "id": "e4b206d8-716a-4a14-9ee8-b0ff3286dbcb",
+      "action": "POST",
+      "entityType": "JournalEntry",
+      "entityId": "094fd873-dde7-4399-908f-aa09aa1f8854",
+      "organizationId": "d096f31e-a7c7-4ab9-844f-2a66690b9057",
+      "timestamp": "2026-11-28T04:58:01.547Z"
+    },
+    {
+      "id": "cce28599-4e08-429f-90ec-e2908c7a8bd9",
+      "action": "POST",
+      "entityType": "JournalEntry",
+      "entityId": "2a103333-e221-4030-a981-df2f89b15ac1",
+      "organizationId": "f811f587-8741-49f7-a03c-612b6e0ca9cc",
+      "timestamp": "2026-11-28T05:26:29.340Z"
+    },
+    {
+      "id": "dff22520-1ec9-4efc-9227-b0f19990574e",
+      "action": "POST",
+      "entityType": "JournalEntry",
+      "entityId": "5aed80ae-368d-4a80-b3cc-643bd1b63915",
+      "organizationId": "cb6cc869-b9b9-4ca3-89aa-a89e519b1e0b",
+      "timestamp": "2026-11-28T09:39:33.650Z"
+    },
+    {
+      "id": "ecd651af-3a60-4514-9c46-42af18bf77f9",
+      "action": "POST",
+      "entityType": "JournalEntry",
+      "entityId": "5e6907b3-836c-4996-b891-e8003302f39c",
+      "organizationId": "54a010a5-e21c-4b21-b107-d7cd4ad231bb",
+      "timestamp": "2026-11-28T09:39:42.261Z"
+    },
+    {
+      "id": "c55dcd4b-048a-424b-83fa-145d2b2b313d",
+      "action": "POST",
+      "entityType": "JournalEntry",
+      "entityId": "2f02f184-45c1-4346-bb38-b204c9e1763f",
+      "organizationId": "b264436a-438b-4f83-a8e6-cb6465945377",
+      "timestamp": "2026-12-01T07:04:53.039Z"
+    },
+    {
+      "id": "1a4915a8-ea87-46ee-a059-085240a83321",
+      "action": "POST",
+      "entityType": "JournalEntry",
+      "entityId": "664c0153-4ae3-4fe4-b321-98a952a2f38d",
+      "organizationId": "fde321ca-b1d1-4d90-93ad-daf6ff4d1ad8",
+      "timestamp": "2026-12-01T07:05:17.273Z"
+    },
+    {
+      "id": "5cb620a5-ddd3-4358-8063-705c3670523a",
+      "action": "POST",
+      "entityType": "JournalEntry",
+      "entityId": "5d496670-393c-44f3-ad7f-6797d20307d8",
+      "organizationId": "8f2cccd3-97ab-4eab-97d1-506bc422e596",
+      "timestamp": "2026-12-01T07:09:59.988Z"
+    },
+    {
+      "id": "f7bca079-845e-4960-8b53-500a3f913905",
+      "action": "POST",
+      "entityType": "JournalEntry",
+      "entityId": "c535cfdc-25a3-4a8d-b6f3-239d76d70c6d",
+      "organizationId": "b7826c9e-ee44-4284-aab7-c4079cc6f3b2",
+      "timestamp": "2026-12-01T07:30:35.574Z"
+    },
+    {
+      "id": "9c9ef4e4-2372-40bb-b5af-f17e3e195982",
+      "action": "POST",
+      "entityType": "JournalEntry",
+      "entityId": "07ff6825-57fc-4ed2-a476-436ae152e8e6",
+      "organizationId": "c78d5104-7ab4-4786-92cb-5ee7dd15786b",
+      "timestamp": "2026-12-01T07:32:43.878Z"
+    },
+    {
+      "id": "48cb3eeb-fe2a-4249-8351-c8a3744fb0d6",
+      "action": "POST",
+      "entityType": "JournalEntry",
+      "entityId": "b17895b2-e8a8-43ef-8cd9-fbf012e11473",
+      "organizationId": "689479b0-10c3-4ced-a321-4222ab82b9cc",
+      "timestamp": "2026-12-01T07:33:19.657Z"
+    },
+    {
+      "id": "48bdbc48-4465-4c7c-a59f-62eea244264a",
+      "action": "POST",
+      "entityType": "JournalEntry",
+      "entityId": "e199f89b-3b57-4cfa-af54-0e1ee90867ba",
+      "organizationId": "350269fd-739b-4c31-bb76-cb0339b9676e",
+      "timestamp": "2026-12-01T07:35:13.596Z"
+    },
+    {
+      "id": "c960613d-12a4-4222-ba0f-70aeccea3c70",
+      "action": "POST",
+      "entityType": "JournalEntry",
+      "entityId": "e3491c6a-a5c6-4471-8caf-4ec7550cf8bf",
+      "organizationId": "5975d49d-bbc6-469f-ab6d-871a2cf91dc8",
+      "timestamp": "2026-12-01T07:35:41.248Z"
+    }
+  ],
+  "capturedAt": "2026-12-01T08:57:30.942Z"
+}

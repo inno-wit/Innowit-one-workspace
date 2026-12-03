@@ -2,6 +2,7 @@ import { vi } from 'vitest';
 import { PrismaClient } from '@prisma/client';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { assertTestDatabaseUrl } from './integration.setup';
 
 // Set JWT_SECRET for tests BEFORE importing auth middleware
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret-key-for-testing-only-must-be-32-chars-long-enough';
@@ -13,7 +14,8 @@ let prisma: PrismaClient;
 let testDbUrl: string;
 
 export async function setupTestDatabase(): Promise<{ prisma: PrismaClient; dbUrl: string }> {
-  testDbUrl = process.env.DATABASE_URL || 'postgresql://postgres:postgres@localhost:5432/innowit_one_test?schema=public';
+  // P5-AUD-001: Fail-closed guard — no hardcoded fallback URL is permitted here
+  testDbUrl = assertTestDatabaseUrl(process.env.DATABASE_URL);
   process.env.DATABASE_URL = testDbUrl;
 
   prisma = new PrismaClient({

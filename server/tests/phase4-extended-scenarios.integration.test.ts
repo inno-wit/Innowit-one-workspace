@@ -1,6 +1,6 @@
 /**
  * Phase 4 - Extended Scenario Coverage (F4.11 / Section 16)
- * Isolated integration tests on innowit_one_test verifying:
+ * Isolated integration tests on innowit_one_phase5_test verifying:
  * - Unbalanced journal rejection
  * - Duplicate sourceKey idempotency
  * - Closed-period posting rejection (409) & reopen
@@ -58,7 +58,7 @@ describe('Phase 4: Extended Scenario Coverage (F4.11)', () => {
     const dbIdentity = await prisma.$queryRaw<{ database_name: string }[]>`
       SELECT current_database() AS database_name
     `;
-    expect(dbIdentity[0].database_name).toBe('innowit_one_test');
+    expect(dbIdentity[0].database_name).toBe('innowit_one_phase5_test');
 
     app = express();
     app.use(express.json());

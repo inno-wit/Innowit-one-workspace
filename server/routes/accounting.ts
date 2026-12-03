@@ -696,6 +696,87 @@ router.get(
 );
 
 router.get(
+  '/reports/budget-variance',
+  authenticateToken,
+  authorize('SUPER_ADMIN', 'ADMIN', 'FINANCE_MANAGER', 'ACCOUNTANT', 'EXECUTIVE'),
+  validateQuery(z.object({ fiscalYearId: z.string().uuid().optional() })),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const { fiscalYearId } = req.query as { fiscalYearId?: string };
+    const { budgetVariance } = await import('../services/accounting/reportService');
+
+    const budgets = await prisma.budget.findMany({
+      where: {
+        organizationId: req.user!.organizationId,
+        ...(fiscalYearId ? { fiscalYearId } : {}),
+      },
+      include: { fiscalYear: { select: { name: true } } },
+      orderBy: [{ fiscalYearId: 'asc' }, { version: 'desc' }],
+    });
+
+    if (budgets.length === 0) {
+      return res.json({ data: { budget: null, rows: [] } });
+    }
+
+    // Single budget in scope: return its variance report verbatim.
+    if (budgets.length === 1) {
+      const result = await budgetVariance(prisma, req.user!.organizationId, budgets[0].id);
+      return res.json({ data: result });
+    }
+
+    // Multiple budgets/versions: consolidate by account using Decimal-safe sums.
+    const merged = new Map<
+      string,
+      { accountId: string; accountNumber: string; name: string; type: string; budget: Prisma.Decimal; actual: Prisma.Decimal }
+    >();
+
+    for (const budget of budgets) {
+      const single = await budgetVariance(prisma, req.user!.organizationId, budget.id);
+      for (const row of single.rows) {
+        const entry = merged.get(row.accountId) ?? {
+          accountId: row.accountId,
+          accountNumber: row.accountNumber,
+          name: row.name,
+          type: row.type,
+          budget: new Prisma.Decimal(0),
+          actual: new Prisma.Decimal(0),
+        };
+        entry.budget = entry.budget.plus(new Prisma.Decimal(row.budget));
+        entry.actual = entry.actual.plus(new Prisma.Decimal(row.actual));
+        merged.set(row.accountId, entry);
+      }
+    }
+
+    const rows = Array.from(merged.values()).map((entry) => {
+      const variance = entry.actual.minus(entry.budget);
+      return {
+        accountId: entry.accountId,
+        accountNumber: entry.accountNumber,
+        name: entry.name,
+        type: entry.type,
+        budget: entry.budget.toFixed(2),
+        actual: entry.actual.toFixed(2),
+        variance: variance.toFixed(2),
+        utilisationPercent: entry.budget.isZero()
+          ? null
+          : entry.actual.div(entry.budget).times(100).toDecimalPlaces(1).toFixed(1),
+      };
+    });
+
+    return res.json({
+      data: {
+        budget: {
+          name: fiscalYearId ? `Consolidated ${budgets[0].fiscalYear.name}` : 'Consolidated budgets',
+          fiscalYear: budgets[0].fiscalYear.name,
+          status: 'CONSOLIDATED',
+          count: budgets.length,
+        },
+        rows,
+      },
+    });
+  })
+);
+
+router.get(
   '/reports/budget-variance/:budgetId',
   authenticateToken,
   authorize('SUPER_ADMIN', 'ADMIN', 'FINANCE_MANAGER', 'ACCOUNTANT'),

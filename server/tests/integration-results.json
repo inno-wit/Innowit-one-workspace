@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-26T10:14:18.873Z",
+  "generatedAt": "2026-12-01T12:52:09.935Z",
   "total": 33,
   "passed": 33,
   "failed": 0,
@@ -94,7 +94,7 @@
       "id": 13,
       "suite": "TENANT",
       "expected": "Client-supplied organizationId must be ignored on create (record belongs to caller org)",
-      "actual": "HTTP 201; record org=a8360ed4-6004-491b-ab98-bdf743b223c2",
+      "actual": "HTTP 201; record org=8abd35c8-b296-4482-8f5a-573a8f50cfe4",
       "pass": true
     },
     {
@@ -122,7 +122,7 @@
       "id": 17,
       "suite": "ACCOUNTING",
       "expected": "Invoice created (201)",
-      "actual": "HTTP 201; id=e794c4bf-4eb5-400e-9f3b-7f3690132427; status=DRAFT",
+      "actual": "HTTP 201; id=ea8f0dac-ad7b-4cc6-bd72-d38a7441033a; status=DRAFT",
       "pass": true
     },
     {
@@ -236,7 +236,7 @@
       "id": 33,
       "suite": "ETIMS",
       "expected": "Worker against unreachable KRA never marks queue items ACCEPTED",
-      "actual": "pendingBefore=22; after statuses=PENDING,PENDING,PENDING,PENDING,PENDING,PENDING,PENDING,PENDING,PENDING,PENDING,PENDING,PENDING,PENDING,PENDING,PENDING,PENDING,PENDING,PENDING,PENDING,PENDING,PENDING,PENDING",
+      "actual": "pendingBefore=2; after statuses=PENDING,PENDING",
       "pass": true
     }
   ]

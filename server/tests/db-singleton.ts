@@ -1,12 +1,16 @@
 import { PrismaClient } from '@prisma/client';
 import { fileURLToPath } from 'url';
 import path from 'path';
+import { assertTestDatabaseUrl as assertDbTargetUrl } from './db-target';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 // Set JWT_SECRET for tests BEFORE importing auth middleware
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret-key-for-testing-only-must-be-32-chars-long-enough';
+
+// P5-AUD-001: Fail-closed database guard — assert target BEFORE any PrismaClient construction
+const verifiedUrl = assertDbTargetUrl(process.env.DATABASE_URL);
 
 // Use the server's global Prisma client singleton
 const globalForPrisma = globalThis as unknown as {
@@ -15,9 +19,12 @@ const globalForPrisma = globalThis as unknown as {
 
 let prisma: PrismaClient;
 if (globalForPrisma.prisma) {
+  // Even if cached, verify the target first
+  assertDbTargetUrl(process.env.DATABASE_URL);
   prisma = globalForPrisma.prisma;
 } else {
   prisma = new PrismaClient({
+    datasources: { db: { url: verifiedUrl } },
     log: process.env.NODE_ENV === 'development' ? ['query', 'error', 'warn'] : ['error'],
   });
   globalForPrisma.prisma = prisma;
@@ -48,7 +55,7 @@ export const testState = {
   set initialized(v: boolean) { globalInitFlag.__innowit_db_initialized__ = v; },
 };
 
-// P5-AUD-001: Fail-closed database guard
+// P5-AUD-001: Fail-closed database guard — exact allowlist
 export function assertTestDatabaseUrl(url: string | undefined): string {
   if (!url) {
     throw new Error(
@@ -58,10 +65,17 @@ export function assertTestDatabaseUrl(url: string | undefined): string {
     );
   }
   const dbName = url.split('/').pop()?.split('?')[0] ?? '';
-  if (!dbName.endsWith('_test')) {
+  if (dbName === 'innowit_one') {
     throw new Error(
       `[P5-AUD-001] Rejected database "${dbName}". ` +
-      'db-singleton: DATABASE_URL database name must end with "_test". ' +
+      'Production database "innowit_one" is explicitly blocked. ' +
+      'Only innowit_one_phase5_test is permitted.'
+    );
+  }
+  if (dbName !== 'innowit_one_phase5_test') {
+    throw new Error(
+      `[P5-AUD-001] Rejected database "${dbName}". ` +
+      'db-singleton: DATABASE_URL database name must be exactly "innowit_one_phase5_test". ' +
       'Production database "innowit_one" is blocked.'
     );
   }
@@ -78,9 +92,9 @@ export async function initializeTestDatabase(): Promise<void> {
   testState.initialized = true;
   console.log('[db-singleton] Initializing test database...');
 
-  // P5-AUD-001: Fail-closed database guard — require explicit DATABASE_URL ending with _test
-  testDbUrl = assertTestDatabaseUrl(process.env.DATABASE_URL);
-  process.env.DATABASE_URL = testDbUrl;
+  // P5-AUD-001: Re-verify target at initialization time (allows tests to change DATABASE_URL)
+  const currentVerifiedUrl = assertDbTargetUrl(process.env.DATABASE_URL);
+  process.env.DATABASE_URL = currentVerifiedUrl;
 
   // Ensure connection
   await prisma.$connect();

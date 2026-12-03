@@ -137,7 +137,7 @@ router.get('/:id', authenticateToken, validateParams(dealParamsSchema), asyncHan
   const deal = await prisma.deal.findUnique({
     where: { id },
     include: {
-      customer: { select: { id: true, name: true, customerCode: true, email: true, phone: true } },
+      customer: { select: { id: true, organizationId: true, name: true, customerCode: true, email: true, phone: true } },
       assignedTo: { select: { id: true, fullName: true, email: true } },
       tasks: {
         include: {

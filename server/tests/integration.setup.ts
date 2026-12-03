@@ -15,6 +15,7 @@ let testDbUrl: string;
 // We'll use a separate test schema or clean up after each test
 
 // P5-AUD-001: Fail-closed database guard
+// Exact allowlist: only innowit_one_phase5_test is permitted
 export function assertTestDatabaseUrl(url: string | undefined): string {
   if (!url) {
     throw new Error(
@@ -24,10 +25,17 @@ export function assertTestDatabaseUrl(url: string | undefined): string {
     );
   }
   const dbName = url.split('/').pop()?.split('?')[0] ?? '';
-  if (!dbName.endsWith('_test')) {
+  if (dbName === 'innowit_one') {
     throw new Error(
       `[P5-AUD-001] Rejected database "${dbName}". ` +
-      'Integration test database name must end with "_test". ' +
+      'Production database "innowit_one" is explicitly blocked. ' +
+      'Only innowit_one_phase5_test is permitted.'
+    );
+  }
+  if (dbName !== 'innowit_one_phase5_test') {
+    throw new Error(
+      `[P5-AUD-001] Rejected database "${dbName}". ` +
+      'Integration test database name must be exactly "innowit_one_phase5_test". ' +
       'Production database "innowit_one" is blocked.'
     );
   }

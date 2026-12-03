@@ -312,6 +312,7 @@ model Organization {
   quotations                Quotation[]
   salesOrders               SalesOrder[]
   salesInvoices             SalesInvoice[]
+  salesReturns              SalesReturn[]
   customerPayments          CustomerPayment[]
   creditNotes               CreditNote[]
   purchaseOrders            PurchaseOrder[]
@@ -319,6 +320,12 @@ model Organization {
   departments               Department[]
   employees                 Employee[]
   payrollRuns               PayrollRun[]
+  // Wave 5.7 HR Attendance & Leave
+  attendanceRecords         AttendanceRecord[]
+  leaveTypes                LeaveType[]
+  leaveBalances             LeaveBalance[]
+  leaveRequests             LeaveRequest[]
+  leaveBalanceAdjustments   LeaveBalanceAdjustment[]
   channels                  Channel[]
   channelMembers            ChannelMember[]
   messages                  Message[]
@@ -382,6 +389,9 @@ model Organization {
   depreciationRuns          DepreciationRun[]
   assetTransfers            AssetTransfer[]
   maintenanceRecords        MaintenanceRecord[]
+
+  // E3A.1 Transfer Operations
+  transferOperations        StockTransferOperation[]
 }
 
 model Branch {
@@ -410,6 +420,7 @@ model Branch {
   assets             Asset[]
 
   @@unique([organizationId, branchCode])
+  @@unique([id, organizationId], map: "Branch_id_organizationId_key")
 }
 
 model User {
@@ -869,6 +880,7 @@ model Customer {
   deals            Deal[]
   salesOrders      SalesOrder[]
   invoices         SalesInvoice[]
+  salesReturns     SalesReturn[]
   contacts         CustomerContact[]
   tasks            Task[]
   activities       CRMActivity[]
@@ -1411,6 +1423,11 @@ model Product {
   purchaseOrderItems      PurchaseOrderItem[]
   grnItems                GRNItem[]
 
+  // E3A.1 Transfer Operations
+  transferLines           StockTransferLine[]
+  // Phase 5.4 Sales Returns
+  salesReturnLines        SalesReturnLine[]
+
   @@index([organizationId])
   @@index([sku])
   @@unique([organizationId, sku]) // audit fix SC-6: tenant-scoped
@@ -1419,16 +1436,20 @@ model Product {
 model Warehouse {
   id               String         @id @default(uuid())
   branchId         String
+  organizationId   String         // Denormalized from branch.organizationId for composite FK
   name             String
   code             String
   location         String?
 
-  branch           Branch         @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  branch           Branch         @relation(fields: [branchId, organizationId], references: [id, organizationId], onDelete: Restrict)
   stockLevels      WarehouseStock[]
   movements        StockMovement[]
   productionOrders ProductionOrder[]
   productionMaterialIssues ProductionMaterialIssue[]
   productionOutputs        ProductionOutput[]
+  // Transfer relations
+  transferOutOperations StockTransferOperation[] @relation("TransferSourceWarehouse")
+  transferInOperations  StockTransferOperation[] @relation("TransferDestWarehouse")
 
   // Phase 5.2 relations
   bins             Bin[]
@@ -1439,9 +1460,13 @@ model Warehouse {
   shipments        Shipment[]
   // Wave 5.3 Procurement
   goodsReceiptNotes GoodsReceiptNote[]
+  // Phase 5.4 Sales Returns
+  salesReturns     SalesReturn[]
 
   @@unique([branchId, code]) // audit fix SC-6: branch(tenant)-scoped
+  @@unique([id, organizationId], map: "Warehouse_id_organizationId_key")
   @@index([branchId])
+  @@index([organizationId])
 }
 
 model Bin {
@@ -1522,6 +1547,8 @@ model Reservation {
   releaseReason    String?
   createdAt        DateTime          @default(now())
   updatedAt        DateTime          @updatedAt
+  idempotencyKey   String?           // Dedicated idempotency key
+  payloadHash      String?           // Canonical payload hash for idempotency conflict detection
 
   product          Product           @relation(fields: [productId], references: [id], onDelete: Restrict)
   warehouse        Warehouse         @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
@@ -1530,6 +1557,7 @@ model Reservation {
 
   @@index([organizationId, productId, warehouseId, status])
   @@index([sourceDocumentId])
+  @@unique([organizationId, idempotencyKey], map: "Reservation_organizationId_idempotencyKey_key")
 }
 
 model ReorderRule {
@@ -1588,15 +1616,84 @@ model StockMovement {
   expiryDate       DateTime?
   reservationId    String?
   timestamp        DateTime       @default(now())
+  organizationId   String         // Denormalized for tenant-scoped uniqueness and composite FK
+  idempotencyKey   String?        // Dedicated idempotency key (not used for transfer legs)
+  transferLineId   String?        // Reference to StockTransferLine if this is a transfer leg
 
-  product          Product        @relation(fields: [productId], references: [id], onDelete: Restrict)
-  warehouse        Warehouse      @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
-  bin              Bin?           @relation(fields: [binId], references: [id], onDelete: SetNull)
-  reservation      Reservation?   @relation(fields: [reservationId], references: [id], onDelete: SetNull)
+  product          Product              @relation(fields: [productId], references: [id], onDelete: Restrict)
+  warehouse        Warehouse            @relation(fields: [warehouseId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  bin              Bin?                 @relation(fields: [binId], references: [id], onDelete: SetNull)
+  reservation      Reservation?         @relation(fields: [reservationId], references: [id], onDelete: SetNull)
+  outTransferLine  StockTransferLine?   @relation("TransferOutMovement")
+  inTransferLine   StockTransferLine?   @relation("TransferInMovement")
 
   @@index([productId, warehouseId])
   @@index([timestamp])
   @@index([reservationId])
+  @@index([transferLineId])
+  @@index([organizationId])
+  @@unique([organizationId, idempotencyKey], map: "StockMovement_org_idem_key")
+}
+
+// ============================================================================
+// 7b. TRANSFER OPERATIONS (E3A.1 - Transfer Idempotency)
+// ============================================================================
+
+enum TransferOperationStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  PARTIAL
+}
+
+model StockTransferOperation {
+  id                String    @id @default(uuid())
+  organizationId    String
+  idempotencyKey    String
+  payloadHash       String
+  payloadVersion    Int       @default(1)
+  sourceWarehouseId String
+  destWarehouseId   String
+  status            TransferOperationStatus @default(PENDING)
+  completedAt       DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  organization      Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  sourceWarehouse   Warehouse    @relation("TransferSourceWarehouse", fields: [sourceWarehouseId], references: [id], onDelete: Restrict)
+  destWarehouse     Warehouse    @relation("TransferDestWarehouse", fields: [destWarehouseId], references: [id], onDelete: Restrict)
+  lines             StockTransferLine[]
+
+  @@unique([organizationId, idempotencyKey], map: "StockTransferOperation_org_idem_key")
+  @@index([organizationId, status])
+  @@index([sourceWarehouseId])
+  @@index([destWarehouseId])
+  @@index([createdAt])
+}
+
+model StockTransferLine {
+  id                     String    @id @default(uuid())
+  transferOperationId    String
+  lineNumber             Int
+  productId              String
+  quantity               Decimal   @db.Decimal(12, 2)
+  batchId                String?
+  serialNumbers          String[]  @default([])
+  unitCost               Decimal?  @db.Decimal(14, 2)
+  landedCost             Decimal?  @db.Decimal(14, 2)
+  outMovementId          String?   @unique
+  inMovementId           String?   @unique
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+
+  transferOperation      StockTransferOperation @relation(fields: [transferOperationId], references: [id], onDelete: Cascade)
+  product                Product    @relation(fields: [productId], references: [id], onDelete: Restrict)
+  outMovement            StockMovement? @relation("TransferOutMovement", fields: [outMovementId], references: [id], onDelete: SetNull)
+  inMovement             StockMovement? @relation("TransferInMovement", fields: [inMovementId], references: [id], onDelete: SetNull)
+
+  @@unique([transferOperationId, lineNumber], map: "StockTransferLine_op_line_key")
+  @@index([transferOperationId])
+  @@index([productId])
 }
 
 // ============================================================================
@@ -1659,6 +1756,8 @@ model SalesOrder {
   invoice          SalesInvoice?
   allocations      SalesOrderAllocation[]
   shipments        Shipment[]
+  // Phase 5.4 Sales Returns
+  salesReturns     SalesReturn[]
 
   @@unique([organizationId, orderNumber]) // audit fix SC-6: tenant-scoped
   @@index([customerId])
@@ -1698,14 +1797,19 @@ model Shipment {
   shippedAt        DateTime       @default(now())
   status           ShipmentStatus @default(DRAFT)
   createdAt        DateTime       @default(now())
+  idempotencyKey   String?        // Dedicated idempotency key
+  payloadHash      String?        // Canonical payload hash for idempotency conflict detection
 
   salesOrder       SalesOrder     @relation(fields: [salesOrderId], references: [id], onDelete: Restrict)
   warehouse        Warehouse?     @relation(fields: [warehouseId], references: [id], onDelete: SetNull)
   lines            ShipmentLine[]
+  // Phase 5.4 Sales Returns
+  salesReturns     SalesReturn[]
 
   @@index([organizationId])
   @@index([salesOrderId])
   @@index([status])
+  @@unique([organizationId, idempotencyKey], map: "Shipment_organizationId_idempotencyKey_key")
 }
 
 model ShipmentLine {
@@ -1774,6 +1878,7 @@ model SalesInvoice {
   items            SalesInvoiceItem[]
   payments         CustomerPayment[]
   creditNotes      CreditNote[]
+  salesReturns     SalesReturn[]
   etimsInvoice     EtimsInvoice?
   transmissionJobs EtimsTransmissionQueue[]
   allocations      PaymentAllocation[]
@@ -1863,9 +1968,81 @@ model CreditNote {
 
   organization     Organization   @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   salesInvoice     SalesInvoice   @relation(fields: [salesInvoiceId], references: [id], onDelete: Restrict)
+  salesReturns     SalesReturn[]
 
   @@unique([organizationId, creditNoteNumber]) // audit fix SC-6: tenant-scoped
   @@index([salesInvoiceId])
+}
+
+// ============================================================================
+// 8b. SALES RETURNS & RMA (Phase 5.4)
+// ============================================================================
+
+model SalesReturn {
+  id                  String         @id @default(uuid())
+  organizationId      String         // audit fix SC-23: direct tenant scoping
+  returnNumber        String
+  salesOrderId        String?        // Original order reference
+  salesInvoiceId      String?        // Original invoice reference
+  shipmentId          String?        // Original shipment reference
+  customerId          String
+  warehouseId         String         // Return destination warehouse
+  reason              String
+  status              ReturnStatus   @default(DRAFT)
+  totalAmount         Decimal        @db.Decimal(14, 2)
+  taxAmount           Decimal        @db.Decimal(14, 2)
+  creditNoteId        String?        @unique // Linked credit note
+  receivedAt          DateTime?
+  inspectedAt         DateTime?
+  inspectedBy         String?
+  notes               String?
+  createdBy           String?
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+
+  organization        Organization   @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  salesOrder          SalesOrder?    @relation(fields: [salesOrderId], references: [id], onDelete: SetNull)
+  salesInvoice        SalesInvoice?  @relation(fields: [salesInvoiceId], references: [id], onDelete: SetNull)
+  shipment            Shipment?      @relation(fields: [shipmentId], references: [id], onDelete: SetNull)
+  customer            Customer       @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  warehouse           Warehouse      @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  creditNote          CreditNote?    @relation(fields: [creditNoteId], references: [id], onDelete: SetNull)
+  lines               SalesReturnLine[]
+
+  @@unique([organizationId, returnNumber]) // audit fix SC-6: tenant-scoped
+  @@index([salesOrderId])
+  @@index([salesInvoiceId])
+  @@index([shipmentId])
+  @@index([customerId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model SalesReturnLine {
+  id                  String         @id @default(uuid())
+  returnId            String
+  salesOrderLineId    String?        // Link to original order line
+  salesInvoiceLineId  String?        // Link to original invoice line
+  productId           String
+  quantity            Decimal        @db.Decimal(12, 2)
+  unitPrice           Decimal        @db.Decimal(14, 2)
+  taxRate             Decimal        @default(16.00) @db.Decimal(5, 2)
+  condition           ReturnCondition
+  disposition         ReturnDisposition
+  batchId             String?
+  serialNumbers       String[]       @default([])
+  notes               String?
+  restockQuantity     Decimal        @default(0.00) @db.Decimal(12, 2) // Quantity approved for restock
+  quarantineQuantity  Decimal        @default(0.00) @db.Decimal(12, 2) // Quantity sent to quarantine
+  scrapQuantity       Decimal        @default(0.00) @db.Decimal(12, 2) // Quantity scrapped
+
+  return              SalesReturn    @relation(fields: [returnId], references: [id], onDelete: Cascade)
+  product             Product        @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@index([returnId])
+  @@index([productId])
+  @@index([salesOrderLineId])
+  @@index([salesInvoiceLineId])
 }
 
 // ============================================================================
@@ -2211,7 +2388,7 @@ model ThreeWayMatch {
   purchaseOrder   PurchaseOrder?    @relation(fields: [purchaseOrderId], references: [id], onDelete: SetNull)
   grn             GoodsReceiptNote? @relation(fields: [grnId], references: [id], onDelete: SetNull)
 
-  @@unique([supplierBillId, grnId, purchaseOrderId])
+  @@unique([organizationId, supplierBillId, grnId, purchaseOrderId], map: "ThreeWayMatch_org_supplierBill_grn_po_key")
   @@index([organizationId, status])
 }
 
@@ -2248,6 +2425,11 @@ model Employee {
   user             User           @relation(fields: [userId], references: [id], onDelete: Restrict)
   department       Department     @relation(fields: [departmentId], references: [id], onDelete: Restrict)
   payslips         Payslip[]
+  // Wave 5.7 HR Attendance & Leave
+  attendanceRecords         AttendanceRecord[]
+  leaveBalances             LeaveBalance[]
+  leaveRequests             LeaveRequest[]
+  leaveBalanceAdjustments   LeaveBalanceAdjustment[]
   // Wave 5.6 Fixed Assets opposite relations
   assetTransfersFrom AssetTransfer[] @relation("AssetTransferFromEmployee")
   assetTransfersTo   AssetTransfer[] @relation("AssetTransferToEmployee")
@@ -2293,6 +2475,164 @@ model Payslip {
   employee         Employee       @relation(fields: [employeeId], references: [id], onDelete: Restrict)
 
   @@index([payrollRunId])
+  @@index([employeeId])
+}
+
+// ============================================================================
+// 11b. WAVE 5.7 — HR ATTENDANCE & LEAVE
+// Additive only. No existing table is dropped or renamed.
+// ============================================================================
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+  LATE
+  HALF_DAY
+  ON_LEAVE
+  HOLIDAY
+  REMOTE
+}
+
+enum AttendanceSource {
+  CLOCK
+  MANUAL
+  CORRECTION
+}
+
+enum LeaveRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum LeaveAdjustmentType {
+  ACCRUAL
+  USAGE
+  CARRY_FORWARD
+  ADJUSTMENT
+  EXPIRY
+  REVERSAL
+}
+
+model AttendanceRecord {
+  id               String            @id @default(uuid())
+  organizationId   String
+  employeeId       String
+  date             DateTime          @db.Date
+  clockIn          DateTime?
+  clockOut         DateTime?
+  workedMinutes    Int?
+  status           AttendanceStatus  @default(PRESENT)
+  source           AttendanceSource  @default(CLOCK)
+  notes            String?
+  createdBy        String?
+  correctedBy      String?
+  correctionReason String?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  organization     Organization      @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  employee         Employee          @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+
+  @@unique([organizationId, employeeId, date])
+  @@index([organizationId, date])
+  @@index([employeeId, date])
+}
+
+model LeaveType {
+  id                    String                    @id @default(uuid())
+  organizationId        String
+  code                  String
+  name                  String
+  annualEntitlementDays Decimal                   @default(0) @db.Decimal(6, 2)
+  isPaid                Boolean                   @default(true)
+  requiresApproval      Boolean                   @default(true)
+  isActive              Boolean                   @default(true)
+  createdAt             DateTime                  @default(now())
+  updatedAt             DateTime                  @updatedAt
+
+  organization          Organization              @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  balances              LeaveBalance[]
+  requests              LeaveRequest[]
+  adjustments           LeaveBalanceAdjustment[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId, isActive])
+}
+
+model LeaveBalance {
+  id                 String                    @id @default(uuid())
+  organizationId     String
+  employeeId         String
+  leaveTypeId        String
+  year               Int
+  entitledDays       Decimal                   @default(0) @db.Decimal(6, 2)
+  carriedForwardDays Decimal                   @default(0) @db.Decimal(6, 2)
+  adjustmentDays     Decimal                   @default(0) @db.Decimal(6, 2)
+  usedDays           Decimal                   @default(0) @db.Decimal(6, 2)
+  pendingDays        Decimal                   @default(0) @db.Decimal(6, 2)
+  createdAt          DateTime                  @default(now())
+  updatedAt          DateTime                  @updatedAt
+
+  organization       Organization              @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  employee           Employee                  @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  leaveType          LeaveType                 @relation(fields: [leaveTypeId], references: [id], onDelete: Restrict)
+  adjustments        LeaveBalanceAdjustment[]
+
+  @@unique([organizationId, employeeId, leaveTypeId, year])
+  @@index([organizationId, year])
+  @@index([employeeId])
+}
+
+model LeaveRequest {
+  id             String              @id @default(uuid())
+  organizationId String
+  employeeId     String
+  leaveTypeId    String
+  requestNumber  String
+  startDate      DateTime            @db.Date
+  endDate        DateTime            @db.Date
+  daysRequested  Decimal             @db.Decimal(6, 2)
+  reason         String?
+  status         LeaveRequestStatus  @default(PENDING)
+  decidedBy      String?
+  decidedAt      DateTime?
+  decisionNotes  String?
+  cancelledAt    DateTime?
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+
+  organization   Organization        @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  employee       Employee            @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  leaveType      LeaveType           @relation(fields: [leaveTypeId], references: [id], onDelete: Restrict)
+
+  @@unique([organizationId, requestNumber])
+  @@index([organizationId, status])
+  @@index([employeeId, startDate])
+}
+
+model LeaveBalanceAdjustment {
+  id             String               @id @default(uuid())
+  organizationId String
+  leaveBalanceId String
+  employeeId     String
+  leaveTypeId    String
+  type           LeaveAdjustmentType
+  days           Decimal              @db.Decimal(6, 2) // signed
+  reason         String?
+  referenceType  String?
+  referenceId    String?
+  createdBy      String?
+  createdAt      DateTime             @default(now())
+
+  organization   Organization         @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  leaveBalance   LeaveBalance         @relation(fields: [leaveBalanceId], references: [id], onDelete: Restrict)
+  employee       Employee             @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  leaveType      LeaveType            @relation(fields: [leaveTypeId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, createdAt])
+  @@index([leaveBalanceId])
   @@index([employeeId])
 }
 
@@ -2402,6 +2742,32 @@ enum CreditNoteStatus {
   POSTED
   APPLIED
   CANCELLED
+}
+
+enum ReturnStatus {
+  DRAFT
+  PENDING_INSPECTION
+  INSPECTED
+  APPROVED
+  REJECTED
+  RESTOCKED
+  QUARANTINED
+  CANCELLED
+}
+
+enum ReturnCondition {
+  ACCEPTABLE
+  DAMAGED
+  EXPIRED
+  WRONG_ITEM
+  MISSING_COMPONENTS
+}
+
+enum ReturnDisposition {
+  RESTOCK
+  QUARANTINE
+  SCRAP
+  RETURN_TO_SUPPLIER
 }
 
 enum SupplierBillStatus {

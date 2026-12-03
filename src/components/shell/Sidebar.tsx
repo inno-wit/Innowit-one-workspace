@@ -26,6 +26,10 @@ import {
   Percent,
   PieChart,
   BarChart2,
+  Landmark,
+  PackageCheck,
+  RotateCcw,
+  Clock,
 } from 'lucide-react';
 import { UserRole, SystemModule } from '@/types';
 import { canViewModule } from '@/modules/auth/rbac';
@@ -72,6 +76,7 @@ export const NAVIGATION_SECTIONS: NavSection[] = [
       { id: 'tax-codes', label: 'Tax Codes & VAT', href: '/accounting/tax-codes', icon: Percent, module: 'ACCOUNTING' },
       { id: 'fx-rates', label: 'FX Rates', href: '/accounting/fx-rates', icon: BarChart2, module: 'ACCOUNTING' },
       { id: 'budgets', label: 'Budgets', href: '/accounting/budgets', icon: PieChart, module: 'ACCOUNTING' },
+      { id: 'bank-reconciliation', label: 'Bank Reconciliation', href: '/accounting/bank-reconciliation', icon: Landmark, module: 'ACCOUNTING' },
       { id: 'reports', label: 'Financial Reports (Live)', href: '/accounting/reports', icon: TrendingUp, module: 'BI_REPORTS' },
     ],
   },
@@ -80,7 +85,11 @@ export const NAVIGATION_SECTIONS: NavSection[] = [
     items: [
       { id: 'inventory', label: 'Inventory & Stock', href: '/inventory/products', icon: Package, module: 'INVENTORY' },
       { id: 'procurement', label: 'Purchase Orders', href: '/procurement/purchase-orders', icon: ShoppingCart, module: 'PROCUREMENT' },
+      { id: 'sales-fulfillment', label: 'Sales Fulfillment', href: '/sales-fulfillment', icon: PackageCheck, module: 'SALES' },
+      { id: 'sales-returns', label: 'Sales Returns', href: '/sales-returns', icon: RotateCcw, module: 'SALES' },
       { id: 'hr-payroll', label: 'HR & Payroll', href: '/hr/payroll', icon: UserCheck, module: 'HR_PAYROLL' },
+      { id: 'hr-attendance', label: 'Attendance', href: '/hr/attendance', icon: Clock, module: 'HR_PAYROLL' },
+      { id: 'hr-leave', label: 'Leave Management', href: '/hr/leave', icon: Calendar, module: 'HR_PAYROLL' },
     ],
   },
   {

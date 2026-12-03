@@ -9,13 +9,13 @@ import { createImportWizard, LocalStorageData, ImportMappingReport } from '../ut
 const router = Router();
 
 const analyzeSchema = z.object({
-  localStorageData: z.record(z.any()),
+  localStorageData: z.record(z.string(), z.any()),
   dryRun: z.boolean().default(true),
 });
 
 const executeSchema = z.object({
-  localStorageData: z.record(z.any()),
-  conflictResolutions: z.record(z.enum(['SKIP', 'UPDATE', 'CREATE_NEW'])),
+  localStorageData: z.record(z.string(), z.any()),
+  conflictResolutions: z.record(z.string(), z.enum(['SKIP', 'UPDATE', 'CREATE_NEW'])),
   dryRun: z.boolean().default(false),
 });
 

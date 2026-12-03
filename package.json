@@ -20,7 +20,7 @@
     "db:migrate:deploy": "prisma migrate deploy",
     "db:studio": "prisma studio",
     "server:dev": "tsx watch server/index.ts",
-    "server:build": "tsc -p tsconfig.server.json",
+    "server:build": "tsc -p tsconfig.server.json && node -e \"require('fs').writeFileSync('dist/server/package.json', JSON.stringify({ type: 'commonjs' }, null, 2) + '\\n')\"",
     "server:start": "node dist/server/index.js",
     "worker:etims": "tsx server/workers/etimsWorker.ts",
     "tauri:dev": "tauri dev",

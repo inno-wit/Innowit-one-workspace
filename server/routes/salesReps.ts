@@ -323,7 +323,7 @@ router.get('/quotas', validateQuery(quotaListQuerySchema), asyncHandler(async (r
       attained = deals.reduce((sum, d) => sum + Number(d.value) * (d.winProbability || 0) / 100, 0);
     }
 
-    const attainmentPct = quota.targetValue > 0 ? (attained / Number(quota.targetValue)) * 100 : 0;
+    const attainmentPct = Number(quota.targetValue) > 0 ? (attained / Number(quota.targetValue)) * 100 : 0;
 
     return {
       ...quota,

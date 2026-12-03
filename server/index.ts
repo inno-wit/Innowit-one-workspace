@@ -9,6 +9,7 @@ import dotenv from 'dotenv';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler';
 import { prisma } from './prisma';
 import { initializeRealtimeGateway } from './services/realtime/RealtimeGateway';
+import { buildHelmetOptions } from './config/security';
 
 // Load environment variables
 dotenv.config();
@@ -22,10 +23,15 @@ const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:3002';
 app.set('trust proxy', 1);
 
 // Security middleware
-app.use(helmet({
-  crossOriginResourcePolicy: { policy: 'cross-origin' },
-  contentSecurityPolicy: false, // Disable for development
-}));
+app.use(
+  helmet(
+    buildHelmetOptions(
+      process.env.NODE_ENV,
+      FRONTEND_URL,
+      process.env.PUBLIC_API_URL || process.env.API_URL
+    )
+  )
+);
 
 // CORS configuration
 app.use(cors({
@@ -144,7 +150,10 @@ import crmAnalyticsRoutes from './routes/crmAnalytics';
 import crmPremiumRoutes from './routes/crmPremium';
 import productionRoutes from './routes/production';
 import salesRoutes from './routes/sales';
+import salesReturnsRoutes from './routes/salesReturns';
 import procurementRoutes from './routes/procurement';
+import attendanceRoutes from './routes/attendance';
+import leaveRoutes from './routes/leave';
 
 apiRouter.use('/auth', authRoutes);
 apiRouter.use('/organizations', organizationRoutes);
@@ -185,7 +194,10 @@ apiRouter.use('/crm/analytics', crmAnalyticsRoutes);
 apiRouter.use('/crm/premium', crmPremiumRoutes);
 apiRouter.use('/production', productionRoutes);
 apiRouter.use('/sales', salesRoutes);
+apiRouter.use('/sales-returns', salesReturnsRoutes);
 apiRouter.use('/procurement', procurementRoutes);
+apiRouter.use('/attendance', attendanceRoutes);
+apiRouter.use('/leave', leaveRoutes);
 
 app.use('/api', apiRouter);
 

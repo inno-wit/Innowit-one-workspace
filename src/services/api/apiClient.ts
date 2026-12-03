@@ -826,16 +826,40 @@ class ApiClient {
 
   // --- Chart of Accounts ---
   async getAccounts(params?: { type?: string; search?: string; isActive?: boolean; page?: number; limit?: number }) {
-    const query = new URLSearchParams();
-    if (params) Object.entries(params).forEach(([k, v]) => v !== undefined && query.append(k, String(v)));
-    return this.request<{ data: any[]; pagination: any }>(`/accounting/accounts?${query}`);
+    // The accounts route caps `limit` at 100, so aggregate pages when a caller
+    // asks for the whole chart (e.g. limit: 500 for pickers and ledgers).
+    const requested = params?.limit ?? 100;
+    const pageSize = Math.min(requested, 100);
+    const buildQuery = (page: number) => {
+      const query = new URLSearchParams();
+      Object.entries({ ...params, page, limit: pageSize }).forEach(([k, v]) => {
+        if (v !== undefined) query.append(k, String(v));
+      });
+      return query;
+    };
+
+    const first = await this.request<{ data: any[]; pagination: any }>(`/accounts?${buildQuery(1)}`);
+    const totalPages: number = first.pagination?.totalPages ?? 1;
+    const pagesWanted = Math.min(totalPages, Math.ceil(requested / pageSize));
+    if (pagesWanted <= 1) return first;
+
+    const rest = await Promise.all(
+      Array.from({ length: pagesWanted - 1 }, (_, i) =>
+        this.request<{ data: any[]; pagination: any }>(`/accounts?${buildQuery(i + 2)}`)
+      )
+    );
+
+    return {
+      data: [...first.data, ...rest.flatMap((r) => r.data)],
+      pagination: first.pagination,
+    };
   }
-  async getAccount(id: string) { return this.request<{ data: any }>(`/accounting/accounts/${id}`); }
+  async getAccount(id: string) { return this.request<{ data: any }>(`/accounts/${id}`); }
   async createAccount(data: { accountNumber: string; name: string; type: string; subType?: string; normalBalance?: string; currency?: string; description?: string; parentId?: string; isControl?: boolean }) {
-    return this.request<{ data: any }>('/accounting/accounts', { method: 'POST', body: JSON.stringify(data) });
+    return this.request<{ data: any }>('/accounts', { method: 'POST', body: JSON.stringify(data) });
   }
   async updateAccount(id: string, data: any) {
-    return this.request<{ data: any }>(`/accounting/accounts/${id}`, { method: 'PUT', body: JSON.stringify(data) });
+    return this.request<{ data: any }>(`/accounts/${id}`, { method: 'PUT', body: JSON.stringify(data) });
   }
   async getAccountLedger(id: string, params?: { from?: string; to?: string; page?: number; limit?: number }) {
     const query = new URLSearchParams();
@@ -911,21 +935,69 @@ class ApiClient {
     return this.request<{ data: any[]; pagination: any }>(`/accounting/bank-accounts?${query}`);
   }
   async createBankAccount(data: any) { return this.request<{ data: any }>('/accounting/bank-accounts', { method: 'POST', body: JSON.stringify(data) }); }
-  async getBankStatements(bankAccountId: string, params?: { page?: number; limit?: number; from?: string; to?: string }) {
+  async getBankStatements(params?: { page?: number; limit?: number; bankAccountId?: string }) {
     const query = new URLSearchParams();
     if (params) Object.entries(params).forEach(([k, v]) => v !== undefined && query.append(k, String(v)));
-    return this.request<{ data: any[]; pagination: any }>(`/accounting/bank-accounts/${bankAccountId}/statements?${query}`);
+    return this.request<{ data: any[]; pagination: any }>(`/accounting/bank-statements?${query}`);
   }
-  async importBankStatement(bankAccountId: string, data: any) { return this.request<{ data: any }>(`/accounting/bank-accounts/${bankAccountId}/statements`, { method: 'POST', body: JSON.stringify(data) }); }
-  async matchStatementLine(statementLineId: string, data: { paymentId?: string; journalId?: string }) { return this.request<{ data: any }>(`/accounting/bank-statements/${statementLineId}/match`, { method: 'POST', body: JSON.stringify(data) }); }
-  async unmatchStatementLine(statementLineId: string) { return this.request<{ data: any }>(`/accounting/bank-statements/${statementLineId}/unmatch`, { method: 'POST' }); }
+  async importBankStatement(data: {
+    bankAccountId: string;
+    fileName?: string | null;
+    format?: string;
+    statementFrom: string;
+    statementTo: string;
+    openingBalance: string;
+    closingBalance: string;
+    content: string;
+  }) {
+    return this.request<{ data: any; message?: string }>('/accounting/bank-statements/import', { method: 'POST', body: JSON.stringify(data) });
+  }
+  async getBankReconciliations(params?: { page?: number; limit?: number; bankAccountId?: string; status?: string }) {
+    const query = new URLSearchParams();
+    if (params) Object.entries(params).forEach(([k, v]) => v !== undefined && query.append(k, String(v)));
+    return this.request<{ data: any[]; pagination: any }>(`/accounting/bank-reconciliation?${query}`);
+  }
+  async createBankReconciliation(data: {
+    bankAccountId: string;
+    statementId?: string | null;
+    periodStart: string;
+    periodEnd: string;
+    statementClosingBalance: string;
+    preparedBy?: string | null;
+  }) {
+    return this.request<{ data: any }>('/accounting/bank-reconciliation', { method: 'POST', body: JSON.stringify(data) });
+  }
+  async autoMatchReconciliation(id: string) {
+    return this.request<{ data: { matched: number; unmatched: number }; message?: string }>(`/accounting/bank-reconciliation/${id}/auto-match`, { method: 'POST' });
+  }
+  async finalizeReconciliation(id: string) {
+    return this.request<{ data: any; message?: string }>(`/accounting/bank-reconciliation/${id}/finalize`, { method: 'POST' });
+  }
+  /**
+   * Manual statement-line matching is not implemented server-side yet; this call
+   * is a genuine request so the caller surfaces a 404 instead of faking a match.
+   */
+  async matchStatementLine(statementLineId: string, data: { paymentId?: string; journalId?: string }) {
+    return this.request<{ data: any }>(`/accounting/bank-statements/${statementLineId}/match`, { method: 'POST', body: JSON.stringify(data) });
+  }
+  async unmatchStatementLine(statementLineId: string) {
+    return this.request<{ data: any }>(`/accounting/bank-statements/${statementLineId}/unmatch`, { method: 'POST' });
+  }
 
   // --- M-Pesa ---
   async getMpesaTransactions(params?: { status?: string; page?: number; limit?: number }) {
     const query = new URLSearchParams();
     if (params) Object.entries(params).forEach(([k, v]) => v !== undefined && query.append(k, String(v)));
-    return this.request<{ data: any[]; pagination: any }>(`/accounting/mpesa/transactions?${query}`);
+    return this.request<{ data: any[]; pagination: any }>(`/accounting/mpesa?${query}`);
   }
+  async linkMpesaToPayment(id: string, paymentId: string) {
+    return this.request<{ data: any; message?: string }>(`/accounting/mpesa/${id}/link-payment`, { method: 'POST', body: JSON.stringify({ paymentId }) });
+  }
+  /**
+   * STK push requires live Daraja credentials, which are out of scope. The call
+   * is real and will 404 until the endpoint exists; callers must not render a
+   * confirmed state from it.
+   */
   async initiateMpesaStk(data: { phone: string; amount: string; invoiceId?: string; accountRef?: string }) {
     return this.request<{ data: any }>('/accounting/mpesa/stk-push', { method: 'POST', body: JSON.stringify(data) });
   }
@@ -1012,6 +1084,928 @@ class ApiClient {
     const query = new URLSearchParams();
     if (params) Object.entries(params).forEach(([k, v]) => v !== undefined && query.append(k, String(v)));
     return this.request<{ data: any }>(`/accounting/reports/budget-variance?${query}`);
+  }
+
+  // =========================================================
+  // === PHASE 5: ERP — PRODUCTS ============================
+  // =========================================================
+
+  async getProducts(params?: {
+    page?: number;
+    limit?: number;
+    search?: string;
+    lowStock?: boolean;
+  }) {
+    const query = new URLSearchParams();
+    if (params) Object.entries(params).forEach(([k, v]) => v !== undefined && query.append(k, String(v)));
+    return this.request<{ data: any[]; pagination: any }>(`/products?${query.toString()}`);
+  }
+
+  async getProduct(id: string) {
+    return this.request<{ data: any }>(`/products/${id}`);
+  }
+
+  async createProduct(data: {
+    sku: string;
+    barcode?: string;
+    name: string;
+    description?: string;
+    uom?: string;
+    costPrice: number;
+    sellingPrice: number;
+    taxClassification?: 'STANDARD_16' | 'ZERO_RATED' | 'EXEMPT' | 'WITHHOLDING';
+    reorderLevel?: number;
+  }) {
+    return this.request<{ data: any }>('/products', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async updateProduct(id: string, data: {
+    sku?: string;
+    barcode?: string;
+    name?: string;
+    description?: string;
+    uom?: string;
+    costPrice?: number;
+    sellingPrice?: number;
+    taxClassification?: 'STANDARD_16' | 'ZERO_RATED' | 'EXEMPT' | 'WITHHOLDING';
+    reorderLevel?: number;
+  }) {
+    return this.request<{ data: any }>(`/products/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async deleteProduct(id: string) {
+    return this.request<{ message: string }>(`/products/${id}`, { method: 'DELETE' });
+  }
+
+  // =========================================================
+  // === PHASE 5: ERP — WAREHOUSES ==========================
+  // =========================================================
+
+  async getWarehouses(params?: {
+    page?: number;
+    limit?: number;
+    search?: string;
+    branchId?: string;
+  }) {
+    const query = new URLSearchParams();
+    if (params) Object.entries(params).forEach(([k, v]) => v !== undefined && query.append(k, String(v)));
+    return this.request<{ data: any[]; pagination: any }>(`/warehouses?${query.toString()}`);
+  }
+
+  async getWarehouse(id: string) {
+    return this.request<{ data: any }>(`/warehouses/${id}`);
+  }
+
+  async createWarehouse(data: {
+    branchId: string;
+    name: string;
+    code: string;
+    location?: string;
+  }) {
+    return this.request<{ data: any }>('/warehouses', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async updateWarehouse(id: string, data: {
+    branchId?: string;
+    name?: string;
+    code?: string;
+    location?: string;
+  }) {
+    return this.request<{ data: any }>(`/warehouses/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async deleteWarehouse(id: string) {
+    return this.request<{ message: string }>(`/warehouses/${id}`, { method: 'DELETE' });
+  }
+
+  // =========================================================
+  // === PHASE 5: ERP — INVENTORY (Stock Levels & Movements) =
+  // =========================================================
+
+  async getStockLevels(params?: {
+    page?: number;
+    limit?: number;
+    productId?: string;
+    warehouseId?: string;
+    lowStock?: boolean;
+  }) {
+    const query = new URLSearchParams();
+    if (params) Object.entries(params).forEach(([k, v]) => v !== undefined && query.append(k, String(v)));
+    return this.request<{ data: any[]; pagination: any }>(`/inventory/stock-levels?${query.toString()}`);
+  }
+
+  async getStockMovements(params?: {
+    page?: number;
+    limit?: number;
+    productId?: string;
+    warehouseId?: string;
+    movementType?: 'RECEIPT' | 'ISSUE' | 'TRANSFER' | 'ADJUSTMENT' | 'RETURN';
+    fromDate?: string;
+    toDate?: string;
+  }) {
+    const query = new URLSearchParams();
+    if (params) Object.entries(params).forEach(([k, v]) => v !== undefined && query.append(k, String(v)));
+    return this.request<{ data: any[]; pagination: any }>(`/inventory/movements?${query.toString()}`);
+  }
+
+  async getStockMovement(id: string) {
+    return this.request<{ data: any }>(`/inventory/movements/${id}`);
+  }
+
+  async createStockMovement(data: {
+    productId: string;
+    warehouseId: string;
+    movementType: 'RECEIPT' | 'ISSUE' | 'ADJUSTMENT' | 'RETURN';
+    quantity: number;
+    unitCost?: number;
+    referenceDocument?: string;
+    notes?: string;
+    idempotencyKey?: string;
+  }) {
+    return this.request<{ data: any; stockLevel: any }>('/inventory/movements', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async transferStock(data: {
+    productId: string;
+    fromWarehouseId: string;
+    toWarehouseId: string;
+    quantity: number;
+    unitCost?: number;
+    referenceDocument?: string;
+    notes?: string;
+    idempotencyKey?: string;
+  }) {
+    return this.request<{
+      data: { outMovement: any; inMovement: any };
+      fromStockLevel: any;
+      toStockLevel: any;
+    }>('/inventory/transfer', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async reserveStock(data: {
+    sourceType: 'SALES_ORDER' | 'PURCHASE_ORDER' | 'PRODUCTION_ORDER' | 'MANUAL';
+    sourceDocumentId: string;
+    sourceLineId?: string;
+    productId: string;
+    warehouseId: string;
+    binId?: string;
+    quantity: number;
+    idempotencyKey?: string;
+  }) {
+    return this.request<{ data: any }>('/inventory/reserve', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async releaseReservation(reservationId: string, releaseReason: string) {
+    return this.request<{ data: any }>(`/inventory/reservations/${reservationId}/release`, {
+      method: 'POST',
+      body: JSON.stringify({ releaseReason }),
+    });
+  }
+
+  async getInventoryValuation(productId: string, warehouseId: string) {
+    return this.request<{ data: any }>(`/inventory/valuation?productId=${productId}&warehouseId=${warehouseId}`);
+  }
+
+  async generateReorderSuggestions() {
+    return this.request<{ data: any }>('/inventory/reorder-suggestions/generate', {
+      method: 'POST',
+    });
+  }
+
+  // =========================================================
+  // === PHASE 5: ERP — SALES ORDERS ========================
+  // =========================================================
+
+  async getSalesOrders(params?: {
+    page?: number;
+    limit?: number;
+    search?: string;
+    status?: 'DRAFT' | 'CONFIRMED' | 'PROCESSING' | 'DISPATCHED' | 'COMPLETED' | 'CANCELLED';
+    customerId?: string;
+    branchId?: string;
+  }) {
+    const query = new URLSearchParams();
+    if (params) Object.entries(params).forEach(([k, v]) => v !== undefined && query.append(k, String(v)));
+    return this.request<{ data: any[]; pagination: any }>(`/sales-orders?${query.toString()}`);
+  }
+
+  async getSalesOrder(id: string) {
+    return this.request<{ data: any }>(`/sales-orders/${id}`);
+  }
+
+  async createSalesOrder(data: {
+    quotationId?: string;
+    customerId: string;
+    orderNumber: string;
+    totalAmount: number;
+    items: Array<{
+      productId: string;
+      quantity: number;
+      unitPrice: number;
+      taxRate?: number;
+    }>;
+  }) {
+    return this.request<{ data: any }>('/sales-orders', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async updateSalesOrder(id: string, data: {
+    quotationId?: string | null;
+    customerId?: string;
+    orderNumber?: string;
+    orderStatus?: 'DRAFT' | 'CONFIRMED' | 'PROCESSING' | 'DISPATCHED' | 'COMPLETED' | 'CANCELLED';
+    totalAmount?: number;
+    items?: Array<{
+      productId: string;
+      quantity: number;
+      unitPrice: number;
+      taxRate?: number;
+    }>;
+  }) {
+    return this.request<{ data: any }>(`/sales-orders/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async deleteSalesOrder(id: string) {
+    return this.request<{ message: string }>(`/sales-orders/${id}`, { method: 'DELETE' });
+  }
+
+  async dispatchSalesOrder(id: string) {
+    return this.request<{ data: any; message: string }>(`/sales-orders/${id}/dispatch`, {
+      method: 'POST',
+    });
+  }
+
+  // =========================================================
+  // === PHASE 5: ERP — PURCHASE ORDERS =====================
+  // =========================================================
+
+  async getPurchaseOrders(params?: {
+    page?: number;
+    limit?: number;
+    search?: string;
+    supplierId?: string;
+    branchId?: string;
+    isApproved?: boolean;
+  }) {
+    const query = new URLSearchParams();
+    if (params) Object.entries(params).forEach(([k, v]) => v !== undefined && query.append(k, String(v)));
+    return this.request<{ data: any[]; pagination: any }>(`/purchase-orders?${query.toString()}`);
+  }
+
+  async getPurchaseOrder(id: string) {
+    return this.request<{ data: any }>(`/purchase-orders/${id}`);
+  }
+
+  async createPurchaseOrder(data: {
+    branchId: string;
+    supplierId: string;
+    poNumber: string;
+    orderDate: string;
+    totalAmount: number;
+    isApproved?: boolean;
+  }) {
+    return this.request<{ data: any }>('/purchase-orders', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async updatePurchaseOrder(id: string, data: {
+    branchId?: string;
+    supplierId?: string;
+    poNumber?: string;
+    orderDate?: string;
+    totalAmount?: number;
+    isApproved?: boolean;
+  }) {
+    return this.request<{ data: any }>(`/purchase-orders/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async approvePurchaseOrder(id: string) {
+    return this.request<{ data: any; message: string }>(`/purchase-orders/${id}/approve`, {
+      method: 'POST',
+    });
+  }
+
+  async deletePurchaseOrder(id: string) {
+    return this.request<{ message: string }>(`/purchase-orders/${id}`, { method: 'DELETE' });
+  }
+
+  // =========================================================
+  // === PHASE 5: ERP — SUPPLIERS ===========================
+  // =========================================================
+
+  async getSuppliers(params?: {
+    page?: number;
+    limit?: number;
+    search?: string;
+  }) {
+    const query = new URLSearchParams();
+    if (params) Object.entries(params).forEach(([k, v]) => v !== undefined && query.append(k, String(v)));
+    return this.request<{ data: any[]; pagination: any }>(`/suppliers?${query.toString()}`);
+  }
+
+  async getSupplier(id: string) {
+    return this.request<{ data: any }>(`/suppliers/${id}`);
+  }
+
+  async createSupplier(data: {
+    name: string;
+    kraPin?: string;
+    email?: string;
+    phone?: string;
+    paymentTermsDays?: number;
+  }) {
+    return this.request<{ data: any }>('/suppliers', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async updateSupplier(id: string, data: {
+    name?: string;
+    kraPin?: string;
+    email?: string;
+    phone?: string;
+    paymentTermsDays?: number;
+  }) {
+    return this.request<{ data: any }>(`/suppliers/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async deleteSupplier(id: string) {
+    return this.request<{ message: string }>(`/suppliers/${id}`, { method: 'DELETE' });
+  }
+
+  // =========================================================
+  // === PHASE 5: ERP — PROCUREMENT (GRN & 3-Way Match) =====
+  // =========================================================
+
+  async getGRNs() {
+    return this.request<{ success: boolean; data: any[] }>('/procurement/grns');
+  }
+
+  async createGRN(data: {
+    branchId?: string;
+    purchaseOrderId: string;
+    supplierId: string;
+    receivedDate: string;
+    warehouseId: string;
+    notes?: string;
+    items: Array<{
+      purchaseOrderItemId?: string;
+      productId: string;
+      orderedQty: number;
+      receivedQty: number;
+      acceptedQty: number;
+      rejectedQty: number;
+      unitCost: number;
+      landedCost?: number;
+      batchId?: string;
+      serialNumbers?: string[];
+      expiryDate?: string;
+      binId?: string;
+    }>;
+  }) {
+    return this.request<{ success: boolean; data: any }>('/procurement/grns', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async approveGRN(grnId: string, itemApprovals: Array<{
+    grnItemId: string;
+    acceptedQty: number;
+    rejectedQty: number;
+    inspectionStatus: 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'PARTIAL';
+    rejectionReason?: string;
+  }>) {
+    return this.request<{ success: boolean; data: any }>(`/procurement/grns/${grnId}/approve`, {
+      method: 'POST',
+      body: JSON.stringify({ itemApprovals }),
+    });
+  }
+
+  async runThreeWayMatch(data: {
+    supplierBillId: string;
+    purchaseOrderId: string;
+    grnId: string;
+    priceTolerance?: number;
+    qtyTolerance?: number;
+  }) {
+    return this.request<{ success: boolean; data: any }>('/procurement/three-way-match', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  // =========================================================
+  // === PHASE 5: ERP — DEPARTMENTS =========================
+  // =========================================================
+
+  async getDepartments(params?: {
+    page?: number;
+    limit?: number;
+    search?: string;
+  }) {
+    const query = new URLSearchParams();
+    if (params) Object.entries(params).forEach(([k, v]) => v !== undefined && query.append(k, String(v)));
+    return this.request<{ data: any[]; pagination: any }>(`/departments?${query.toString()}`);
+  }
+
+  async getDepartment(id: string) {
+    return this.request<{ data: any }>(`/departments/${id}`);
+  }
+
+  async createDepartment(data: { name: string }) {
+    return this.request<{ data: any }>('/departments', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async updateDepartment(id: string, data: { name?: string }) {
+    return this.request<{ data: any }>(`/departments/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async deleteDepartment(id: string) {
+    return this.request<{ message: string }>(`/departments/${id}`, { method: 'DELETE' });
+  }
+
+  // =========================================================
+  // === PHASE 5: ERP — EMPLOYEES ===========================
+  // =========================================================
+
+  async getEmployees(params?: {
+    page?: number;
+    limit?: number;
+    search?: string;
+    departmentId?: string;
+    isActive?: boolean;
+  }) {
+    const query = new URLSearchParams();
+    if (params) Object.entries(params).forEach(([k, v]) => v !== undefined && query.append(k, String(v)));
+    return this.request<{ data: any[]; pagination: any }>(`/employees?${query.toString()}`);
+  }
+
+  async getEmployee(id: string) {
+    return this.request<{ data: any }>(`/employees/${id}`);
+  }
+
+  async createEmployee(data: {
+    userId: string;
+    departmentId: string;
+    employeeCode: string;
+    nationalId?: string;
+    kraPin?: string;
+    nssfNumber?: string;
+    nhifNumber?: string;
+    basicSalary: number;
+    hireDate: string;
+    isActive?: boolean;
+  }) {
+    return this.request<{ data: any }>('/employees', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async updateEmployee(id: string, data: {
+    departmentId?: string;
+    employeeCode?: string;
+    nationalId?: string;
+    kraPin?: string;
+    nssfNumber?: string;
+    nhifNumber?: string;
+    basicSalary?: number;
+    hireDate?: string;
+    isActive?: boolean;
+  }) {
+    return this.request<{ data: any }>(`/employees/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async deleteEmployee(id: string) {
+    return this.request<{ message: string }>(`/employees/${id}`, { method: 'DELETE' });
+  }
+
+  // =========================================================
+  // === PHASE 5: ERP — PAYROLL =============================
+  // =========================================================
+
+  async getPayrollRuns(params?: {
+    page?: number;
+    limit?: number;
+    year?: number;
+    isApproved?: boolean;
+  }) {
+    const query = new URLSearchParams();
+    if (params) Object.entries(params).forEach(([k, v]) => v !== undefined && query.append(k, String(v)));
+    return this.request<{ data: any[]; pagination: any }>(`/payroll?${query.toString()}`);
+  }
+
+  async getPayrollRun(id: string) {
+    return this.request<{ data: any }>(`/payroll/${id}`);
+  }
+
+  async createPayrollRun(data: { month: number; year: number }) {
+    return this.request<{ data: any }>('/payroll', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async createPayslips(payrollRunId: string, payslips: Array<{
+    employeeId: string;
+    basicSalary: number;
+    allowances: number;
+    grossPay: number;
+    payeTax: number;
+    nssfDeduction: number;
+    nhifDeduction: number;
+    housingLevy: number;
+    netPay: number;
+  }>) {
+    return this.request<{ data: any; message: string }>(`/payroll/${payrollRunId}/payslips`, {
+      method: 'POST',
+      body: JSON.stringify({ payslips }),
+    });
+  }
+
+  async approvePayrollRun(id: string) {
+    return this.request<{ data: any; message: string }>(`/payroll/${id}/approve`, {
+      method: 'POST',
+    });
+  }
+
+  async getPayslip(payrollRunId: string, employeeId: string) {
+    return this.request<{ data: any }>(`/payroll/${payrollRunId}/payslip/${employeeId}`);
+  }
+
+  // =========================================================
+  // === PHASE 5.4: ERP — SALES RETURNS & RMA =================
+  // =========================================================
+
+  async getSalesReturns(params?: {
+    page?: number;
+    limit?: number;
+    status?: 'DRAFT' | 'PENDING_INSPECTION' | 'INSPECTED' | 'APPROVED' | 'REJECTED' | 'RESTOCKED' | 'QUARANTINED' | 'CANCELLED';
+    customerId?: string;
+    salesOrderId?: string;
+    salesInvoiceId?: string;
+    shipmentId?: string;
+    fromDate?: string;
+    toDate?: string;
+    search?: string;
+  }) {
+    const query = new URLSearchParams();
+    if (params) Object.entries(params).forEach(([k, v]) => v !== undefined && query.append(k, String(v)));
+    return this.request<{ data: any[]; pagination: any }>(`/sales-returns?${query.toString()}`);
+  }
+
+  async getSalesReturn(id: string) {
+    return this.request<{ data: any }>(`/sales-returns/${id}`);
+  }
+
+  async createSalesReturn(data: {
+    salesOrderId?: string;
+    salesInvoiceId?: string;
+    shipmentId?: string;
+    customerId: string;
+    warehouseId: string;
+    reason: string;
+    lines: Array<{
+      salesOrderLineId?: string;
+      salesInvoiceLineId?: string;
+      productId: string;
+      quantity: number;
+      unitPrice: number;
+      taxRate?: number;
+      condition: 'ACCEPTABLE' | 'DAMAGED' | 'EXPIRED' | 'WRONG_ITEM' | 'MISSING_COMPONENTS';
+      disposition: 'RESTOCK' | 'QUARANTINE' | 'SCRAP' | 'RETURN_TO_SUPPLIER';
+      batchId?: string;
+      serialNumbers?: string[];
+      notes?: string;
+    }>;
+    notes?: string;
+  }) {
+    return this.request<{ data: any; message: string }>('/sales-returns', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async updateSalesReturn(id: string, data: {
+    status?: 'DRAFT' | 'PENDING_INSPECTION' | 'INSPECTED' | 'APPROVED' | 'REJECTED' | 'RESTOCKED' | 'QUARANTINED' | 'CANCELLED';
+    receivedAt?: string | null;
+    inspectedAt?: string | null;
+    inspectedBy?: string | null;
+    notes?: string | null;
+  }) {
+    return this.request<{ data: any; message: string }>(`/sales-returns/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async submitSalesReturn(id: string) {
+    return this.request<{ data: any; message: string }>(`/sales-returns/${id}/submit`, {
+      method: 'POST',
+    });
+  }
+
+  async inspectSalesReturn(id: string, data: {
+    lines: Array<{
+      id: string;
+      condition: 'ACCEPTABLE' | 'DAMAGED' | 'EXPIRED' | 'WRONG_ITEM' | 'MISSING_COMPONENTS';
+      disposition: 'RESTOCK' | 'QUARANTINE' | 'SCRAP' | 'RETURN_TO_SUPPLIER';
+      restockQuantity: number;
+      quarantineQuantity: number;
+      scrapQuantity: number;
+      notes?: string;
+    }>;
+    inspectedBy: string;
+  }) {
+    return this.request<{ data: any; message: string }>(`/sales-returns/${id}/inspect`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async approveSalesReturn(id: string) {
+    return this.request<{ data: any; meta: { inventoryMovements: string[] }; message: string }>(`/sales-returns/${id}/approve`, {
+      method: 'POST',
+    });
+  }
+
+  async linkCreditNote(id: string, creditNoteId: string) {
+    return this.request<{ data: any; message: string }>(`/sales-returns/${id}/link-credit-note`, {
+      method: 'POST',
+      body: JSON.stringify({ creditNoteId }),
+    });
+  }
+
+  async cancelSalesReturn(id: string) {
+    return this.request<{ data: any; message: string }>(`/sales-returns/${id}/cancel`, {
+      method: 'POST',
+    });
+  }
+
+  // =========================================================
+  // === PHASE 5.7: HR — ATTENDANCE ==========================
+  // =========================================================
+
+  async getAttendanceRecords(params?: {
+    employeeId?: string;
+    startDate?: string;
+    endDate?: string;
+    status?: 'PRESENT' | 'LATE' | 'HALF_DAY' | 'ON_LEAVE' | 'ABSENT' | 'HOLIDAY' | 'REMOTE';
+    page?: number;
+    limit?: number;
+  }) {
+    const query = new URLSearchParams();
+    if (params) Object.entries(params).forEach(([k, v]) => v !== undefined && query.append(k, String(v)));
+    return this.request<{ data: any[]; pagination: any }>(`/attendance?${query.toString()}`);
+  }
+
+  async getAttendanceRecord(id: string) {
+    return this.request<{ data: any }>(`/attendance/${id}`);
+  }
+
+  async clockIn() {
+    return this.request<{ data: any; message: string }>('/attendance/clock-in', {
+      method: 'POST',
+    });
+  }
+
+  async clockOut() {
+    return this.request<{ data: any; message: string }>('/attendance/clock-out', {
+      method: 'POST',
+    });
+  }
+
+  async createManualAttendance(data: {
+    employeeId: string;
+    date: string;
+    status: 'PRESENT' | 'LATE' | 'HALF_DAY' | 'ON_LEAVE' | 'ABSENT' | 'HOLIDAY' | 'REMOTE';
+    notes?: string;
+  }) {
+    return this.request<{ data: any; message: string }>('/attendance/manual', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async correctAttendanceRecord(id: string, data: {
+    status?: 'PRESENT' | 'LATE' | 'HALF_DAY' | 'ON_LEAVE' | 'ABSENT' | 'HOLIDAY' | 'REMOTE';
+    clockIn?: string | null;
+    clockOut?: string | null;
+    workedMinutes?: number | null;
+    notes?: string | null;
+    correctionReason: string;
+  }) {
+    return this.request<{ data: any; message: string }>(`/attendance/${id}/correct`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async getAttendanceSummary(params: {
+    employeeId?: string;
+    startDate: string;
+    endDate: string;
+  }) {
+    const query = new URLSearchParams();
+    if (params) Object.entries(params).forEach(([k, v]) => v !== undefined && query.append(k, String(v)));
+    return this.request<{ data: any }>(`/attendance/summary?${query.toString()}`);
+  }
+
+  // =========================================================
+  // === PHASE 5.7: HR — LEAVE TYPES =========================
+  // =========================================================
+
+  async getLeaveTypes(params?: {
+    isActive?: boolean;
+    page?: number;
+    limit?: number;
+  }) {
+    const query = new URLSearchParams();
+    if (params) Object.entries(params).forEach(([k, v]) => v !== undefined && query.append(k, String(v)));
+    return this.request<{ data: any[]; pagination: any }>(`/leave/leave-types?${query.toString()}`);
+  }
+
+  async getLeaveType(id: string) {
+    return this.request<{ data: any }>(`/leave/leave-types/${id}`);
+  }
+
+  async createLeaveType(data: {
+    code: string;
+    name: string;
+    annualEntitlementDays?: number;
+    isPaid?: boolean;
+    requiresApproval?: boolean;
+    isActive?: boolean;
+  }) {
+    return this.request<{ data: any; message: string }>('/leave/leave-types', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async updateLeaveType(id: string, data: {
+    code?: string;
+    name?: string;
+    annualEntitlementDays?: number;
+    isPaid?: boolean;
+    requiresApproval?: boolean;
+    isActive?: boolean;
+  }) {
+    return this.request<{ data: any; message: string }>(`/leave/leave-types/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async deleteLeaveType(id: string) {
+    return this.request<{ message: string }>(`/leave/leave-types/${id}`, { method: 'DELETE' });
+  }
+
+  // =========================================================
+  // === PHASE 5.7: HR — LEAVE BALANCES ======================
+  // =========================================================
+
+  async getLeaveBalances(params?: {
+    employeeId?: string;
+    year?: number;
+    leaveTypeId?: string;
+    page?: number;
+    limit?: number;
+  }) {
+    const query = new URLSearchParams();
+    if (params) Object.entries(params).forEach(([k, v]) => v !== undefined && query.append(k, String(v)));
+    return this.request<{ data: any[]; pagination: any }>(`/leave/leave-balances?${query.toString()}`);
+  }
+
+  // =========================================================
+  // === PHASE 5.7: HR — LEAVE REQUESTS ======================
+  // =========================================================
+
+  async getLeaveRequests(params?: {
+    employeeId?: string;
+    status?: 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
+    leaveTypeId?: string;
+    startDate?: string;
+    endDate?: string;
+    page?: number;
+    limit?: number;
+  }) {
+    const query = new URLSearchParams();
+    if (params) Object.entries(params).forEach(([k, v]) => v !== undefined && query.append(k, String(v)));
+    return this.request<{ data: any[]; pagination: any }>(`/leave/leave-requests?${query.toString()}`);
+  }
+
+  async getLeaveRequest(id: string) {
+    return this.request<{ data: any }>(`/leave/leave-requests/${id}`);
+  }
+
+  async createLeaveRequest(data: {
+    leaveTypeId: string;
+    startDate: string;
+    endDate: string;
+    reason?: string;
+  }) {
+    return this.request<{ data: any; message: string }>('/leave/leave-requests', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async approveLeaveRequest(id: string) {
+    return this.request<{ data: any; message: string }>(`/leave/leave-requests/${id}/approve`, {
+      method: 'POST',
+    });
+  }
+
+  async rejectLeaveRequest(id: string, decisionNotes?: string) {
+    return this.request<{ data: any; message: string }>(`/leave/leave-requests/${id}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({ decisionNotes }),
+    });
+  }
+
+  async cancelLeaveRequest(id: string) {
+    return this.request<{ data: any; message: string }>(`/leave/leave-requests/${id}/cancel`, {
+      method: 'POST',
+    });
+  }
+
+  // =========================================================
+  // === PHASE 5.7: HR — LEAVE ADJUSTMENTS ===================
+  // =========================================================
+
+  async getLeaveAdjustments(params?: {
+    employeeId?: string;
+    leaveTypeId?: string;
+    year?: number;
+    type?: 'ACCRUAL' | 'USAGE' | 'CARRY_FORWARD' | 'ADJUSTMENT' | 'EXPIRY' | 'REVERSAL';
+    page?: number;
+    limit?: number;
+  }) {
+    const query = new URLSearchParams();
+    if (params) Object.entries(params).forEach(([k, v]) => v !== undefined && query.append(k, String(v)));
+    return this.request<{ data: any[]; pagination: any }>(`/leave/leave-adjustments?${query.toString()}`);
+  }
+
+  async createLeaveAdjustment(data: {
+    leaveBalanceId: string;
+    employeeId: string;
+    leaveTypeId: string;
+    type: 'ACCRUAL' | 'USAGE' | 'CARRY_FORWARD' | 'ADJUSTMENT' | 'EXPIRY' | 'REVERSAL';
+    days: number;
+    reason?: string;
+    referenceType?: string;
+    referenceId?: string;
+  }) {
+    return this.request<{ data: any; message: string }>('/leave/leave-adjustments', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
   }
 }
 

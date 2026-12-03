@@ -48,7 +48,7 @@ router.get('/', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN', 'EXECUTIVE'
       take: limit,
       orderBy: { timestamp: 'desc' },
       include: {
-        user: { select: { id: true, fullName: true, email: true, role: true } },
+        user: { select: { id: true, fullName: true, email: true, role: true, organizationId: true } },
       },
     }),
     prisma.auditLog.count({ where }),
@@ -67,7 +67,7 @@ router.get('/:id', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN', 'EXECUTI
   const log = await prisma.auditLog.findUnique({
     where: { id },
     include: {
-      user: { select: { id: true, fullName: true, email: true, role: true } },
+      user: { select: { id: true, fullName: true, email: true, role: true, organizationId: true } },
     },
   });
 
@@ -107,7 +107,7 @@ router.get('/entity/:entityType/:entityId', authenticateToken, authorize('SUPER_
       take: limit,
       orderBy: { timestamp: 'desc' },
       include: {
-        user: { select: { id: true, fullName: true, email: true, role: true } },
+        user: { select: { id: true, fullName: true, email: true, role: true, organizationId: true } },
       },
     }),
     prisma.auditLog.count({ where }),

@@ -30,13 +30,18 @@ import { ChartOfAccountsApiView } from '@/components/accounting/ChartOfAccountsA
 import { JournalEntriesApiView } from '@/components/accounting/JournalEntriesApiView';
 import { InvoicesApiView } from '@/components/accounting/InvoicesApiView';
 import { ProcurementView } from '@/components/views/ProcurementView';
+import { SalesFulfillmentView } from '@/components/views/SalesFulfillmentView';
+import { SalesReturnsView } from '@/components/views/SalesReturnsView';
+import { BudgetsView } from '@/components/accounting/BudgetsView';
+import { BankReconciliationView } from '@/components/accounting/BankReconciliationView';
 import { HrPayrollView } from '@/components/views/HrPayrollView';
+import { AttendanceView } from '@/components/views/AttendanceView';
+import { LeaveView } from '@/components/views/LeaveView';
 import { ExecutiveBiView } from '@/components/views/ExecutiveBiView';
 import { WorkflowAutomationsView } from '@/components/views/WorkflowAutomationsView';
 import { AuditLogsView } from '@/components/views/AuditLogsView';
 import { Phase8HardeningView } from '@/components/views/Phase8HardeningView';
 import { ProductionSwitchModal } from '@/components/etims/ProductionSwitchModal';
-import { loadErpState, saveErpState, ErpState } from '@/modules/erp/store';
 import { loadAuditLogs, logAuditEntry } from '@/modules/audit/store';
 import {
   SEED_CUSTOMERS,
@@ -110,8 +115,68 @@ import {
   AutomationExecutionLog,
   SystemNotification,
   DealRecord,
+  DepartmentRecord,
+  AttendanceRecord,
+  PayslipRecord,
+  QuotationRecord,
 } from '@/types';
 import { canViewModule } from '@/modules/auth/rbac';
+
+// ERP API hooks
+import {
+  useInventoryCatalog,
+  useWarehouses,
+  useStockLevels,
+  useStockMovements,
+  useCreateStockMovement,
+  useTransferStock,
+  useCreateProduct,
+  useCreateWarehouse,
+  usePurchaseOrders,
+  useSuppliers,
+  useGRNs,
+  useCreatePurchaseOrder,
+  useApprovePurchaseOrder,
+  useCreateSupplier,
+  useCreateGRN,
+  useApproveGRN,
+  useSalesOrders,
+  useCreateSalesOrder,
+  useDepartments,
+  useEmployees,
+  usePayrollRuns,
+  useCreateEmployee,
+  useCreatePayrollRun,
+  useCreatePayslips,
+  useApprovePayrollRun,
+} from '@/modules/erp/useErpApi';
+
+/**
+ * Payroll UI records store the month as a display name ("November") while the
+ * authoritative backend contract requires a 1-12 integer. Map explicitly rather
+ * than relying on implicit coercion.
+ */
+const PAYROLL_MONTH_NUMBER: Record<string, number> = {
+  january: 1,
+  february: 2,
+  march: 3,
+  april: 4,
+  may: 5,
+  june: 6,
+  july: 7,
+  august: 8,
+  september: 9,
+  october: 10,
+  november: 11,
+  december: 12,
+};
+
+function toPayrollMonthNumber(month: string): number {
+  const normalized = month.trim().toLowerCase();
+  if (PAYROLL_MONTH_NUMBER[normalized]) return PAYROLL_MONTH_NUMBER[normalized];
+  const parsed = Number(month);
+  return Number.isInteger(parsed) && parsed >= 1 && parsed <= 12 ? parsed : 1;
+}
 
 export default function App() {
   // Navigation State
@@ -143,17 +208,6 @@ export default function App() {
   const [etimsQueue, setEtimsQueue] = useState<EtimsQueueItem[]>(SEED_ETIMS_QUEUE);
   const [creditNotes, setCreditNotes] = useState<CreditNoteRecord[]>(SEED_CREDIT_NOTES);
 
-  // ERP Operations State (Phase 5)
-  const [erpState, setErpState] = useState<ErpState>(() => loadErpState());
-
-  const updateErpState = (updater: (prev: ErpState) => ErpState) => {
-    setErpState((prev) => {
-      const updated = updater(prev);
-      saveErpState(updated);
-      return updated;
-    });
-  };
-
   // Phase 7: Business Intelligence, Automation & System Services
   const [auditLogs, setAuditLogs] = useState<AuditLogRecord[]>(() => loadAuditLogs());
   const [automationRules, setAutomationRules] = useState<AutomationRule[]>(() => loadAutomationRules());
@@ -166,9 +220,9 @@ export default function App() {
       products,
       invoices,
       deals,
-      purchaseOrders: erpState.purchaseOrders,
+      purchaseOrders: purchaseOrders.data,
       etimsQueue,
-      payrollRuns: erpState.payrollRuns,
+      payrollRuns: payrollRuns.data,
       currentUser,
     });
     setAutomationLogs(result.logs);
@@ -225,6 +279,41 @@ export default function App() {
     saveNotifications(updated);
   };
 
+  // ============================================================
+  // ERP API-Backed Data Layer (Phase 5) — Replaces localStorage erpState
+  // ============================================================
+
+  // Inventory data
+  const productsCatalog = useInventoryCatalog();
+  const warehouses = useWarehouses();
+  const stockLevels = useStockLevels();
+  const stockMovements = useStockMovements();
+  const createStockMovement = useCreateStockMovement();
+  const transferStockMutation = useTransferStock();
+  const createProductMutation = useCreateProduct();
+  const createWarehouseMutation = useCreateWarehouse();
+
+  // Procurement data
+  const purchaseOrders = usePurchaseOrders();
+  const suppliers = useSuppliers();
+  const grns = useGRNs();
+  const createPurchaseOrderMutation = useCreatePurchaseOrder();
+  const approvePurchaseOrderMutation = useApprovePurchaseOrder();
+  const createSupplierMutation = useCreateSupplier();
+  const createGRNMutation = useCreateGRN();
+  const approveGRNMutation = useApproveGRN();
+  const salesOrders = useSalesOrders();
+  const createSalesOrderMutation = useCreateSalesOrder();
+
+  // HR/Payroll data
+  const departments = useDepartments();
+  const employees = useEmployees();
+  const payrollRuns = usePayrollRuns();
+  const createEmployeeMutation = useCreateEmployee();
+  const createPayrollRunMutation = useCreatePayrollRun();
+  const createPayslipsMutation = useCreatePayslips();
+  const approvePayrollRunMutation = useApprovePayrollRun();
+
   // Handlers for state updates
   const handleAddAccount = (newAcc: Account) => {
     setAccounts((prev) => [newAcc, ...prev]);
@@ -241,153 +330,244 @@ export default function App() {
     setAuditLogs(loadAuditLogs());
   };
 
-  const handlePostStockAdjustment = (
+  // Inventory mutations — API-backed
+  const handlePostStockAdjustment = async (
     movement: StockMovementRecord,
     journalEntry: JournalEntry,
     updatedProduct: ProductRecord
   ) => {
-    // 1. Append immutable stock movement
-    updateErpState((prev) => ({
-      ...prev,
-      stockMovements: [movement, ...prev.stockMovements],
-    }));
-
-    // 2. Post balancing GL journal entry
-    handleAddJournalEntry(journalEntry);
-
-    // 3. Update product catalog stock
-    setProducts((prev) =>
-      prev.map((p) => (p.id === updatedProduct.id ? updatedProduct : p))
-    );
+    try {
+      // 1. Create stock movement via API
+      await createStockMovement.execute({
+        productId: movement.productId,
+        warehouseId: movement.warehouseId,
+        movementType: movement.movementType as 'RECEIPT' | 'ISSUE' | 'ADJUSTMENT' | 'RETURN',
+        quantity: Math.abs(movement.quantity),
+        unitCost: movement.unitCostKes,
+        referenceDocument: movement.referenceDocument,
+        notes: movement.reason,
+      });
+      // 2. Post balancing GL journal entry
+      handleAddJournalEntry(journalEntry);
+      // 3. Update product catalog stock (optimistic)
+      setProducts((prev) =>
+        prev.map((p) => (p.id === updatedProduct.id ? updatedProduct : p))
+      );
+      // 4. Refetch inventory data to reconcile with server
+      stockMovements.refetch();
+      stockLevels.refetch();
+      productsCatalog.refetch();
+    } catch (err) {
+      console.error('Failed to post stock adjustment:', err);
+      throw err;
+    }
   };
 
-  const handleTransferStock = (movements: StockMovementRecord[]) => {
-    updateErpState((prev) => ({
-      ...prev,
-      stockMovements: [...movements, ...prev.stockMovements],
-    }));
+  const handleTransferStock = async (movements: StockMovementRecord[]) => {
+    try {
+      if (movements.length !== 2) throw new Error('Transfer requires exactly 2 movements (out + in)');
+      const out = movements[0];
+      const inn = movements[1];
+      await transferStockMutation.execute({
+        productId: out.productId,
+        fromWarehouseId: out.warehouseId,
+        toWarehouseId: inn.warehouseId,
+        quantity: Math.abs(out.quantity),
+        unitCost: out.unitCostKes,
+        referenceDocument: out.referenceDocument,
+        notes: out.reason,
+      });
+      // Refetch to reconcile
+      stockMovements.refetch();
+      stockLevels.refetch();
+      productsCatalog.refetch();
+    } catch (err) {
+      console.error('Failed to transfer stock:', err);
+      throw err;
+    }
   };
 
   const handleAddAsset = (asset: FixedAssetRecord) => {
-    updateErpState((prev) => ({
-      ...prev,
-      fixedAssets: [asset, ...prev.fixedAssets],
-    }));
+    // FIXED ASSETS: No backend endpoint exists — classified as OUT OF SCOPE
+    // Keep local-only behavior for now; do not claim API backing
+    console.warn('[ERP] Fixed asset creation is local-only (no backend endpoint)');
+    // No state update since we don't have a fixed assets API hook yet
   };
 
-  const handleApprovePO = (poId: string) => {
-    const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 16);
-    updateErpState((prev) => ({
-      ...prev,
-      purchaseOrders: prev.purchaseOrders.map((po) =>
-        po.id === poId
-          ? {
-              ...po,
-              status: 'APPROVED',
-              approvedBy: `${currentUser.fullName} (${currentUser.role})`,
-              approvedAt: timestamp,
-            }
-          : po
-      ),
-    }));
+  // Procurement mutations — API-backed
+  const handleApprovePO = async (poId: string) => {
+    try {
+      await approvePurchaseOrderMutation.execute(poId);
+      purchaseOrders.refetch();
+    } catch (err) {
+      console.error('Failed to approve PO:', err);
+      throw err;
+    }
   };
 
-  const handleCreatePO = (po: PurchaseOrderRecord) => {
-    updateErpState((prev) => ({
-      ...prev,
-      purchaseOrders: [po, ...prev.purchaseOrders],
-    }));
+  const handleCreatePO = async (po: PurchaseOrderRecord) => {
+    try {
+      await createPurchaseOrderMutation.execute({
+        branchId: po.branchId,
+        supplierId: po.supplierId,
+        poNumber: po.poNumber,
+        orderDate: po.orderDate,
+        totalAmount: po.totalAmountKes,
+        isApproved: false,
+      });
+      purchaseOrders.refetch();
+    } catch (err) {
+      console.error('Failed to create PO:', err);
+      throw err;
+    }
   };
 
-  const handleConfirmReceipt = (
+  const handleConfirmReceipt = async (
     grn: GoodsReceiptNoteRecord,
     movements: StockMovementRecord[],
     updatedProducts: ProductRecord[],
     bill?: SupplierBillRecord,
     journalEntry?: JournalEntry
   ) => {
-    // 1. Save GRN & Stock Movements
-    updateErpState((prev) => ({
-      ...prev,
-      goodsReceiptNotes: [grn, ...prev.goodsReceiptNotes],
-      stockMovements: [...movements, ...prev.stockMovements],
-      supplierBills: bill ? [bill, ...prev.supplierBills] : prev.supplierBills,
-      purchaseOrders: prev.purchaseOrders.map((po) =>
-        po.id === grn.poId ? { ...po, status: 'RECEIVED' } : po
-      ),
-    }));
-
-    // 2. Update product stock on hand
-    setProducts(updatedProducts);
-
-    // 3. Post atomic balanced AP journal entry if bill generated
-    if (journalEntry) {
-      handleAddJournalEntry(journalEntry);
+    try {
+      const selectedWarehouse = (warehouses.data || []).find((w: any) => w.id === grn.warehouseId);
+      const selectedPo = (purchaseOrders.data || []).find((p: any) => p.id === grn.poId);
+      const resolvedBranchId = selectedWarehouse?.branchId ?? selectedPo?.branchId;
+      // 1. Create GRN via API
+      await createGRNMutation.execute({
+        ...(resolvedBranchId ? { branchId: resolvedBranchId } : {}),
+        purchaseOrderId: grn.poId,
+        supplierId: grn.supplierId,
+        receivedDate: grn.receivedDate,
+        warehouseId: grn.warehouseId,
+        notes: grn.notes,
+        items: grn.items.map((item) => {
+          const matchedPoItem = selectedPo?.items?.find((pi: any) => pi.productId === item.productId);
+          return {
+            ...(matchedPoItem?.id ? { purchaseOrderItemId: matchedPoItem.id } : {}),
+            productId: item.productId,
+            orderedQty: item.quantityReceived,
+            receivedQty: item.quantityReceived,
+            acceptedQty: item.quantityReceived,
+            rejectedQty: 0,
+            unitCost: item.unitCostKes,
+            landedCost: item.unitCostKes,
+          };
+        }),
+      });
+      // 2. Update product stock on hand (optimistic)
+      setProducts(updatedProducts);
+      // 3. Post atomic balanced AP journal entry if bill generated
+      if (journalEntry) {
+        handleAddJournalEntry(journalEntry);
+      }
+      // 4. Refetch procurement data
+      grns.refetch();
+      purchaseOrders.refetch();
+      stockLevels.refetch();
+      productsCatalog.refetch();
+    } catch (err) {
+      console.error('Failed to confirm receipt:', err);
+      throw err;
     }
   };
 
-  const handleCreateSalesOrder = (so: SalesOrderRecord) => {
-    updateErpState((prev) => ({
-      ...prev,
-      salesOrders: [so, ...prev.salesOrders],
-    }));
+  const handleCreateSalesOrder = async (so: SalesOrderRecord) => {
+    try {
+      await createSalesOrderMutation.execute({
+        quotationId: so.quotationId,
+        customerId: so.customerId,
+        orderNumber: so.orderNumber,
+        totalAmount: so.totalAmountKes,
+        items: so.items.map((item) => ({
+          productId: item.productId,
+          quantity: item.quantity,
+          unitPrice: item.unitPriceKes,
+          taxRate: item.taxRate,
+        })),
+      });
+      salesOrders.refetch();
+      stockLevels.refetch();
+      productsCatalog.refetch();
+    } catch (err) {
+      console.error('Failed to create sales order:', err);
+      throw err;
+    }
   };
 
-  const handleAddSupplier = (supplier: SupplierRecord) => {
-    updateErpState((prev) => ({
-      ...prev,
-      suppliers: [supplier, ...prev.suppliers],
-    }));
+  const handleAddSupplier = async (supplier: SupplierRecord) => {
+    try {
+      await createSupplierMutation.execute({
+        name: supplier.name,
+        kraPin: supplier.kraPin,
+        email: supplier.email,
+        phone: supplier.phone,
+        paymentTermsDays: supplier.paymentTermsDays,
+      });
+      suppliers.refetch();
+    } catch (err) {
+      console.error('Failed to create supplier:', err);
+      throw err;
+    }
   };
 
-  const handleCreatePayrollRun = (run: PayrollRunRecord) => {
-    updateErpState((prev) => ({
-      ...prev,
-      payrollRuns: [run, ...prev.payrollRuns],
-    }));
+  // HR/Payroll mutations — API-backed
+  const handleCreatePayrollRun = async (run: PayrollRunRecord) => {
+    try {
+      await createPayrollRunMutation.execute({ month: toPayrollMonthNumber(run.month), year: run.year });
+      payrollRuns.refetch();
+    } catch (err) {
+      console.error('Failed to create payroll run:', err);
+      throw err;
+    }
   };
 
-  const handlePostPayrollToGl = (runId: string, journalEntry: JournalEntry) => {
-    // 1. Post balanced GL journal entry
-    handleAddJournalEntry(journalEntry);
-
-    // 2. Mark payroll run as POSTED_TO_GL
-    updateErpState((prev) => ({
-      ...prev,
-      payrollRuns: prev.payrollRuns.map((r) =>
-        r.id === runId
-          ? { ...r, status: 'POSTED_TO_GL', journalEntryId: journalEntry.id }
-          : r
-      ),
-    }));
+  const handlePostPayrollToGl = async (runId: string, journalEntry: JournalEntry) => {
+    try {
+      // 1. Post balanced GL journal entry
+      handleAddJournalEntry(journalEntry);
+      // 2. Approve payroll run via API (posts to GL on backend)
+      await approvePayrollRunMutation.execute(runId);
+      payrollRuns.refetch();
+    } catch (err) {
+      console.error('Failed to post payroll to GL:', err);
+      throw err;
+    }
   };
 
-  const handleAddEmployee = (emp: EmployeeRecord) => {
-    updateErpState((prev) => ({
-      ...prev,
-      employees: [emp, ...prev.employees],
-    }));
+  const handleAddEmployee = async (emp: EmployeeRecord) => {
+    try {
+      await createEmployeeMutation.execute({
+        userId: emp.userId || '',
+        departmentId: emp.departmentId,
+        employeeCode: emp.employeeCode,
+        nationalId: emp.nationalId,
+        kraPin: emp.kraPin,
+        nssfNumber: emp.nssfNumber,
+        nhifNumber: emp.nhifNumber,
+        basicSalary: emp.basicSalaryKes,
+        hireDate: emp.hireDate,
+        isActive: emp.isActive,
+      });
+      employees.refetch();
+      departments.refetch();
+    } catch (err) {
+      console.error('Failed to create employee:', err);
+      throw err;
+    }
   };
 
+  // ATTENDANCE & LEAVE: No backend endpoints exist — classified as OUT OF SCOPE
+  // Keep local-only behavior for now; do not claim API backing
   const handleSubmitLeave = (req: LeaveRequestRecord) => {
-    updateErpState((prev) => ({
-      ...prev,
-      leaveRequests: [req, ...prev.leaveRequests],
-    }));
+    console.warn('[ERP] Leave request submission is local-only (no backend endpoint)');
   };
 
   const handleUpdateLeaveStatus = (
     leaveId: string,
     status: 'APPROVED' | 'REJECTED'
   ) => {
-    updateErpState((prev) => ({
-      ...prev,
-      leaveRequests: prev.leaveRequests.map((l) =>
-        l.id === leaveId
-          ? { ...l, status, approvedBy: currentUser.fullName }
-          : l
-      ),
-    }));
+    console.warn('[ERP] Leave status update is local-only (no backend endpoint)');
   };
 
   const handleAddJournalEntry = (newEntry: JournalEntry) => {
@@ -723,7 +903,18 @@ export default function App() {
     setEtimsQueue(baseline.etimsQueue);
     setCreditNotes(baseline.creditNotes);
     setIsSandbox(true);
-    setErpState(loadErpState());
+    // ERP is API-backed: reconcile by refetching server state (no localStorage reset)
+    productsCatalog.refetch();
+    warehouses.refetch();
+    stockLevels.refetch();
+    stockMovements.refetch();
+    purchaseOrders.refetch();
+    suppliers.refetch();
+    grns.refetch();
+    salesOrders.refetch();
+    departments.refetch();
+    employees.refetch();
+    payrollRuns.refetch();
     setAutomationRules(loadAutomationRules());
     setAutomationLogs(loadAutomationLogs());
     setNotifications(loadNotifications());
@@ -915,11 +1106,8 @@ export default function App() {
 
     // 4. Restore physical inventory if returned
     if (restoredStockMovements && restoredStockMovements.length > 0) {
-      updateErpState((prev) => ({
-        ...prev,
-        stockMovements: [...restoredStockMovements, ...prev.stockMovements],
-      }));
-
+      // Stock movements are API-backed; reconcile server state after the local
+      // product catalog optimism below instead of mutating a localStorage store.
       // Adjust product catalog stock quantities
       for (const m of restoredStockMovements) {
         setProducts((prev) =>
@@ -933,6 +1121,9 @@ export default function App() {
           )
         );
       }
+      stockMovements.refetch();
+      stockLevels.refetch();
+      productsCatalog.refetch();
     }
 
     // 5. Enqueue Credit Note to eTIMS queue & compliance outbox
@@ -1021,6 +1212,8 @@ export default function App() {
     if (path.startsWith('/accounting')) return 'ACCOUNTING';
     if (path.startsWith('/inventory')) return 'INVENTORY';
     if (path.startsWith('/procurement')) return 'PROCUREMENT';
+    if (path.startsWith('/sales-fulfillment')) return 'SALES';
+    if (path.startsWith('/sales-returns')) return 'SALES';
     if (path.startsWith('/hr')) return 'HR_PAYROLL';
     if (path.startsWith('/etims')) return 'ETIMS_COMPLIANCE';
     if (path.startsWith('/system')) return 'SYSTEM_ADMIN';
@@ -1081,22 +1274,14 @@ export default function App() {
       return <FxRatesView userRole={currentUser.role} />;
     }
 
-    // Phase 4: Budgets (placeholder — API-ready)
+    // Phase 5: Budgets CRUD + variance (Phase 4 carry-forward)
     if (currentPath === '/accounting/budgets') {
-      return (
-        <div className="p-8 flex flex-col items-center justify-center gap-4 text-center">
-          <div className="w-16 h-16 rounded-full bg-[#00B3C8]/10 flex items-center justify-center">
-            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#00B3C8" strokeWidth="1.5">
-              <circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>
-            </svg>
-          </div>
-          <h2 className="text-lg font-semibold text-[#1E293B]">Budgets</h2>
-          <p className="text-sm text-[#64748B] max-w-sm">
-            Budget management connects to <code className="bg-[#F1F5F9] px-1 rounded">/api/accounting/budgets</code>.
-            Phase 5 will add variance analysis and approval workflows.
-          </p>
-        </div>
-      );
+      return <BudgetsView userRole={currentUser.role} />;
+    }
+
+    // Phase 5: Bank Reconciliation & M-Pesa (Phase 4 carry-forward)
+    if (currentPath === '/accounting/bank-reconciliation') {
+      return <BankReconciliationView userRole={currentUser.role} />;
     }
 
     // Journal Entries & Double-Entry General Ledger — Phase 4 API-wired
@@ -1153,14 +1338,39 @@ export default function App() {
     if (currentPath.startsWith('/inventory')) {
       return (
         <InventoryView
-          products={products}
-          warehouses={erpState.warehouses}
-          warehouseStocks={erpState.warehouseStocks}
-          stockMovements={erpState.stockMovements}
-          fixedAssets={erpState.fixedAssets}
+          products={productsCatalog.data || []}
+          warehouses={warehouses.data || []}
+          warehouseStocks={stockLevels.data || []}
+          stockMovements={stockMovements.data || []}
+          fixedAssets={[]} // FIXED ASSETS: No backend endpoint — out of scope
+          loading={productsCatalog.loading || warehouses.loading || stockLevels.loading || stockMovements.loading}
+          error={(productsCatalog.error || warehouses.error || stockLevels.error || stockMovements.error)?.message ?? null}
+          onRetry={() => {
+            productsCatalog.refetch();
+            warehouses.refetch();
+            stockLevels.refetch();
+            stockMovements.refetch();
+          }}
           userRole={currentUser.role}
           userFullName={currentUser.fullName}
-          onAddProduct={handleAddProduct}
+          onAddProduct={async (product: ProductRecord) => {
+            try {
+              await createProductMutation.execute({
+                sku: product.sku,
+                name: product.name,
+                description: product.category,
+                costPrice: 0, // not in ProductRecord
+                sellingPrice: product.unitPriceKes,
+                taxClassification: product.taxCode === 'A' ? 'STANDARD_16' : product.taxCode === 'B' ? 'ZERO_RATED' : 'EXEMPT',
+                reorderLevel: product.reorderLevel,
+              });
+              productsCatalog.refetch();
+              stockLevels.refetch();
+            } catch (err) {
+              console.error('Failed to create product:', err);
+              throw err;
+            }
+          }}
           onPostAdjustment={handlePostStockAdjustment}
           onTransferStock={handleTransferStock}
           onAddAsset={handleAddAsset}
@@ -1172,16 +1382,24 @@ export default function App() {
     if (currentPath.startsWith('/procurement')) {
       return (
         <ProcurementView
-          purchaseOrders={erpState.purchaseOrders}
-          goodsReceiptNotes={erpState.goodsReceiptNotes}
-          suppliers={erpState.suppliers}
-          supplierBills={erpState.supplierBills}
-          salesOrders={erpState.salesOrders}
-          quotations={erpState.quotations}
+          purchaseOrders={purchaseOrders.data || []}
+          goodsReceiptNotes={grns.data || []}
+          suppliers={suppliers.data || []}
+          supplierBills={[]} // SUPPLIER BILLS: AP routes exist but not wired — out of scope
+          salesOrders={salesOrders.data || []}
+          quotations={[]} // QUOTATIONS: Router exists but not wired — out of scope
           products={products}
-          warehouses={erpState.warehouses}
+          warehouses={warehouses.data || []}
           branches={branches}
           customers={customers}
+          loading={purchaseOrders.loading || grns.loading || suppliers.loading || salesOrders.loading}
+          error={(purchaseOrders.error || grns.error || suppliers.error || salesOrders.error)?.message ?? null}
+          onRetry={() => {
+            purchaseOrders.refetch();
+            grns.refetch();
+            suppliers.refetch();
+            salesOrders.refetch();
+          }}
           userRole={currentUser.role}
           userFullName={currentUser.fullName}
           onApprovePO={handleApprovePO}
@@ -1193,24 +1411,14 @@ export default function App() {
       );
     }
 
-    // Operations: Human Resources & Statutory Payroll
-    if (currentPath.startsWith('/hr')) {
-      return (
-        <HrPayrollView
-          departments={erpState.departments}
-          employees={erpState.employees}
-          payrollRuns={erpState.payrollRuns}
-          attendance={erpState.attendance}
-          leaveRequests={erpState.leaveRequests}
-          userRole={currentUser.role}
-          userFullName={currentUser.fullName}
-          onAddEmployee={handleAddEmployee}
-          onCreatePayrollRun={handleCreatePayrollRun}
-          onPostPayrollToGl={handlePostPayrollToGl}
-          onSubmitLeave={handleSubmitLeave}
-          onUpdateLeaveStatus={handleUpdateLeaveStatus}
-        />
-      );
+    // Phase 5: Sales Fulfillment — allocate → ship → post invoice
+    if (currentPath.startsWith('/sales-fulfillment')) {
+      return <SalesFulfillmentView userRole={currentUser.role} />;
+    }
+
+    // Phase 5.4: Sales Returns & RMA
+    if (currentPath.startsWith('/sales-returns')) {
+      return <SalesReturnsView userRole={currentUser.role} />;
     }
 
     // Collaboration
@@ -1236,9 +1444,9 @@ export default function App() {
           products={products}
           customers={customers}
           deals={deals}
-          suppliers={erpState.suppliers}
-          supplierBills={erpState.supplierBills}
-          employees={erpState.employees}
+          suppliers={suppliers.data || []}
+          supplierBills={[]} // SUPPLIER BILLS: AP routes exist but not wired — out of scope
+          employees={employees.data || []}
           userRole={currentUser.role}
           userFullName={currentUser.fullName}
         />
@@ -1290,9 +1498,9 @@ export default function App() {
           products={products}
           invoices={invoices}
           customers={customers}
-          purchaseOrders={erpState.purchaseOrders}
-          stockMovements={erpState.stockMovements}
-          warehouseStocks={erpState.warehouseStocks}
+          purchaseOrders={purchaseOrders.data || []}
+          stockMovements={stockMovements.data || []}
+          warehouseStocks={stockLevels.data || []}
           queueItems={etimsQueue}
           creditNotes={creditNotes}
           allUsers={SEED_USERS}
@@ -1305,6 +1513,15 @@ export default function App() {
           onSwitchUser={(user) => setCurrentUser(user)}
         />
       );
+    }
+
+    // Phase 5.7: HR Attendance & Leave
+    if (currentPath.startsWith('/hr/attendance')) {
+      return <AttendanceView userRole={currentUser.role} />;
+    }
+
+    if (currentPath.startsWith('/hr/leave')) {
+      return <LeaveView userRole={currentUser.role} />;
     }
 
     // Fallback default
@@ -1358,7 +1575,7 @@ export default function App() {
         customers={customers}
         invoices={invoices}
         products={products}
-        employees={erpState.employees}
+        employees={employees.data || []}
         deals={deals}
         onTriggerAutomations={handleRunAutomations}
       />

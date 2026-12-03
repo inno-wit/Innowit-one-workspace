@@ -12,6 +12,10 @@ import { ZERO, dec, money, mul } from '../accounting/money';
 import { postJournalInTransaction } from '../accounting/journal';
 import { getAccountingProfile, requireMappedAccount } from '../accounting/context';
 import { emitDomainEvent } from '../accounting/audit';
+import {
+  canonicalizeTransferPayloadHash,
+  canonicalizeReservationPayloadHash,
+} from '../../utils/canonical-payload';
 
 /**
  * Inventory Service — Core inventory operations (Phase 5 Wave 5.2)
@@ -38,6 +42,18 @@ export interface StockMovementResult {
 export interface ReservationResult {
   reservation: any;
   stockLevel: any;
+}
+
+/**
+ * Idempotency keys are persisted in `StockMovement.referenceDocument` because
+ * the model has no dedicated idempotency column (adding one requires a
+ * migration). They are namespaced so they can never collide with a real
+ * business document reference, and every lookup must use this same helper.
+ */
+const IDEMPOTENCY_REFERENCE_PREFIX = 'idem:';
+
+function idempotencyReference(key: string): string {
+  return `${IDEMPOTENCY_REFERENCE_PREFIX}${key}`;
 }
 
 export interface ValuationResult {
@@ -141,10 +157,17 @@ async function consumeFIFOLayers(
 
 /**
  * Post GL journal for an inventory ADJUSTMENT movement.
- * Posting matrix: Inventory Stock Account vs. Inventory Adjustment Expense/Income Account.
- * Uses the organization's defaultExpenseAccountId for the adjustment contra-account.
+ *
+ * Posting matrix (R2 mandatory accounting):
+ *  - Increase: Dr Inventory Asset / Cr Inventory Adjustment Gain
+ *  - Decrease: Dr Inventory Adjustment Loss / Cr Inventory Asset
+ *
+ * Every account is resolved through the accounting profile. A missing mapping
+ * throws `ACCOUNT_MAPPING_REQUIRED`, which is intentionally fatal: the stock
+ * movement must never commit without its GL entry, so the caller's transaction
+ * rolls back.
  */
-async function postInventoryAdjustmentGL(
+export async function postInventoryAdjustmentGL(
   tx: Prisma.TransactionClient,
   organizationId: string,
   movementId: string,
@@ -152,43 +175,33 @@ async function postInventoryAdjustmentGL(
   unitCost: Prisma.Decimal,
   userId?: string
 ): Promise<void> {
-  try {
-    const adjustmentValue = mul(diff.abs(), unitCost);
-    if (adjustmentValue.lessThanOrEqualTo(ZERO)) return;
+  const adjustmentValue = mul(diff.abs(), unitCost);
+  if (adjustmentValue.lessThanOrEqualTo(ZERO)) return;
 
-    // Resolve accounts — throws ACCOUNT_MAPPING_REQUIRED if not configured
-    const inventoryAccount = await requireMappedAccount(tx, organizationId, 'defaultExpenseAccountId');
-    const adjustmentAccount = await requireMappedAccount(tx, organizationId, 'defaultExpenseAccountId');
+  const inventoryAssetAccount = await requireMappedAccount(tx, organizationId, 'inventoryAssetAccountId');
+  const adjustmentGainAccount = await requireMappedAccount(tx, organizationId, 'inventoryAdjustmentGainAccountId');
+  const adjustmentLossAccount = await requireMappedAccount(tx, organizationId, 'inventoryAdjustmentLossAccountId');
 
-    const isIncrease = diff.greaterThan(ZERO);
+  const isIncrease = diff.greaterThan(ZERO);
 
-    await postJournalInTransaction(tx, {
-      organizationId,
-      postingDate: new Date(),
-      description: `Inventory adjustment movement ${movementId}`,
-      sourceModule: 'INVENTORY',
-      sourceId: movementId,
-      sourceKey: `inventory:adjustment:${movementId}`,
-      lines: isIncrease
-        ? [
-            { accountId: inventoryAccount.id, debit: adjustmentValue, credit: ZERO, description: 'Inventory adjustment increase' },
-            { accountId: adjustmentAccount.id, debit: ZERO, credit: adjustmentValue, description: 'Inventory adjustment income' },
-          ]
-        : [
-            { accountId: adjustmentAccount.id, debit: adjustmentValue, credit: ZERO, description: 'Inventory adjustment expense' },
-            { accountId: inventoryAccount.id, debit: ZERO, credit: adjustmentValue, description: 'Inventory adjustment decrease' },
-          ],
-      createdBy: userId,
-    });
-  } catch (err: any) {
-    // GL posting for adjustment is non-fatal when no accounting profile is configured.
-    // The stock movement still posts. Finance must configure COA mappings to enable GL.
-    if (err?.code === 'ACCOUNT_MAPPING_REQUIRED') {
-      console.warn(`[inventoryService] Skipping GL for adjustment ${movementId}: no account mapping. Configure in Accounting Settings.`);
-      return;
-    }
-    throw err;
-  }
+  await postJournalInTransaction(tx, {
+    organizationId,
+    postingDate: new Date(),
+    description: `Inventory adjustment movement ${movementId}`,
+    sourceModule: 'INVENTORY',
+    sourceId: movementId,
+    sourceKey: `inventory:adjustment:${movementId}`,
+    lines: isIncrease
+      ? [
+          { accountId: inventoryAssetAccount.id, debit: adjustmentValue, credit: ZERO, description: 'Inventory adjustment increase' },
+          { accountId: adjustmentGainAccount.id, debit: ZERO, credit: adjustmentValue, description: 'Inventory adjustment gain' },
+        ]
+      : [
+          { accountId: adjustmentLossAccount.id, debit: adjustmentValue, credit: ZERO, description: 'Inventory adjustment loss' },
+          { accountId: inventoryAssetAccount.id, debit: ZERO, credit: adjustmentValue, description: 'Inventory adjustment decrease' },
+        ],
+    createdBy: userId,
+  });
 }
 
 // ─── createStockMovement ──────────────────────────────────────────────────────
@@ -243,12 +256,33 @@ export async function createStockMovement(
     createdBy,
   } = input;
 
-  // ── Idempotency check (before any mutation) ──
+  // ── Idempotency check (before any mutation, organization-scoped) ──
+  // StockMovement has no organizationId column, so the tenant boundary is
+  // derived through warehouse.branch.organizationId. A key reused by the same
+  // organization with a different payload is a hard conflict, never a silent
+  // return of the wrong movement.
   if (input.idempotencyKey) {
     const existing = await tx.stockMovement.findFirst({
-      where: { referenceDocument: input.idempotencyKey, productId, warehouseId },
+      where: {
+        referenceDocument: idempotencyReference(input.idempotencyKey),
+        productId,
+        warehouseId,
+        warehouse: { branch: { organizationId: input.organizationId } },
+      },
     });
     if (existing) {
+      const payloadMatches =
+        existing.productId === productId &&
+        existing.warehouseId === warehouseId &&
+        existing.movementType === movementType &&
+        dec(existing.quantity).equals(quantity);
+      if (!payloadMatches) {
+        throw new AppError(
+          409,
+          'IDEMPOTENCY_CONFLICT',
+          `Idempotency key "${input.idempotencyKey}" was already used with a different payload`
+        );
+      }
       const stockLevel = await tx.warehouseStock.findUnique({
         where: { productId_warehouseId: { productId, warehouseId } },
       });
@@ -416,7 +450,9 @@ export async function createStockMovement(
       quantity,
       unitCost: effectiveUnitCost,
       landedCost: landedCost || ZERO,
-      referenceDocument: input.idempotencyKey || referenceDocument || null,
+      referenceDocument: input.idempotencyKey
+        ? idempotencyReference(input.idempotencyKey)
+        : referenceDocument || null,
       notes: notes || null,
       costLayerIds,
       valuationMethod: effectiveCostingMethod,
@@ -424,6 +460,8 @@ export async function createStockMovement(
       serialNumbers: input.serialNumbers || [],
       expiryDate: input.expiryDate || null,
       reservationId: reservationId || null,
+      organizationId,
+      idempotencyKey: input.idempotencyKey || null,
     },
   });
 
@@ -498,63 +536,77 @@ export async function reserveStock(
   } = input;
 
   // ── Idempotency check ──
-  if (input.idempotencyKey) {
-    const existing = await tx.reservation.findFirst({
-      where: {
-        organizationId,
+  const reservationPayloadHash = input.idempotencyKey
+    ? canonicalizeReservationPayloadHash({
+        sourceType,
         sourceDocumentId,
-        sourceLineId: sourceLineId || null,
-        status: { not: ReservationStatus.RELEASED },
-      },
-    });
-    if (existing) {
-      const stockLevel = await tx.warehouseStock.findUnique({
-        where: { productId_warehouseId: { productId, warehouseId } },
-      });
-      return { reservation: existing, stockLevel };
+        sourceLineId,
+        productId,
+        warehouseId,
+        quantity,
+      })
+    : null;
+
+  const existing = await tx.reservation.findFirst({
+    where: input.idempotencyKey
+      ? {
+          organizationId,
+          OR: [
+            { idempotencyKey: input.idempotencyKey },
+            {
+              sourceType,
+              sourceDocumentId,
+              sourceLineId: sourceLineId || null,
+              status: { not: ReservationStatus.RELEASED },
+            },
+          ],
+        }
+      : {
+          organizationId,
+          sourceType,
+          sourceDocumentId,
+          sourceLineId: sourceLineId || null,
+          status: { not: ReservationStatus.RELEASED },
+        },
+  });
+  if (existing) {
+    if (
+      input.idempotencyKey &&
+      (existing as any).payloadHash &&
+      reservationPayloadHash &&
+      (existing as any).payloadHash !== reservationPayloadHash
+    ) {
+      throw new AppError(
+        409,
+        'IDEMPOTENCY_CONFLICT',
+        `Idempotency key "${input.idempotencyKey}" was already used with a different reservation payload`
+      );
     }
+    if (!dec(existing.quantity).equals(quantity)) {
+      throw new AppError(
+        409,
+        'IDEMPOTENCY_CONFLICT',
+        `Active reservation for ${sourceDocumentId} already exists with quantity ${existing.quantity}, got ${quantity}`
+      );
+    }
+    const stockLevel = await tx.warehouseStock.findUnique({
+      where: { productId_warehouseId: { productId, warehouseId } },
+    });
+    return { reservation: existing, stockLevel };
   }
 
-  // ── Atomic conditional decrement of available stock ──
-  const decremented = await tx.warehouseStock.updateMany({
-    where: {
-      productId,
-      warehouseId,
-      // Guard: quantityOnHand - quantityReserved >= quantity
-      // Prisma does not support computed WHERE, so we express it as:
-      // quantityOnHand >= quantityReserved + quantity
-      // We re-read the current values first and check
-    },
-    data: { quantityReserved: { increment: quantity } },
-  });
-
-  // Manual available check (Prisma updateMany does not support computed filters directly)
-  // The re-read + update is race-safe inside the same serializable transaction.
-  const stockLevel = await tx.warehouseStock.findUnique({
-    where: { productId_warehouseId: { productId, warehouseId } },
-  });
-
-  if (!stockLevel) {
-    // Roll back the increment by decrementing
-    await tx.warehouseStock.updateMany({
-      where: { productId, warehouseId },
-      data: { quantityReserved: { decrement: quantity } },
-    });
-    throw new AppError(404, 'STOCK_LEVEL_NOT_FOUND', 'No stock level for this product/warehouse');
-  }
-
-  const available = money(stockLevel.quantityOnHand).minus(stockLevel.quantityReserved).plus(quantity); // undo the increment for the check
-  if (available.lessThan(quantity)) {
-    // Roll back
-    await tx.warehouseStock.updateMany({
-      where: { productId, warehouseId },
-      data: { quantityReserved: { decrement: quantity } },
-    });
-    throw new AppError(
-      400,
-      'INSUFFICIENT_STOCK',
-      `Insufficient available stock. Available: ${available.toFixed(2)}, Requested: ${quantity.toFixed(2)}`
-    );
+  // ── Atomic conditional update: reserve stock only if available >= quantity ──
+  // Prisma updateMany does not support computed WHERE filters, so we use raw SQL
+  // to atomically check and reserve in a single statement.
+  const updated = await tx.$executeRaw`
+    UPDATE "WarehouseStock"
+    SET "quantityReserved" = "quantityReserved" + ${quantity}
+    WHERE "productId" = ${productId}
+      AND "warehouseId" = ${warehouseId}
+      AND ("quantityOnHand" - "quantityReserved") >= ${quantity}
+  `;
+  if (updated === 0) {
+    throw new AppError(400, 'INSUFFICIENT_STOCK', 'Insufficient available stock');
   }
 
   // ── Create reservation ──
@@ -569,6 +621,9 @@ export async function reserveStock(
       binId: input.binId || null,
       quantity,
       status: ReservationStatus.ACTIVE,
+      ...(input.idempotencyKey
+        ? { idempotencyKey: input.idempotencyKey, payloadHash: reservationPayloadHash }
+        : {}),
     },
   });
 
@@ -688,19 +743,84 @@ export async function transferStock(
     throw new AppError(400, 'SAME_WAREHOUSE', 'Source and destination warehouses must be different');
   }
 
-  // ── Idempotency check ──
+  const transferPayloadHash = input.idempotencyKey
+    ? canonicalizeTransferPayloadHash({
+        fromWarehouseId,
+        toWarehouseId,
+        lines: [{ productId, quantity, unitCost: input.unitCost }],
+      })
+    : null;
+
+  // ── Idempotency check (Parent StockTransferOperation + Child StockTransferLine) ──
   if (input.idempotencyKey) {
-    const existing = await tx.stockMovement.findFirst({
-      where: { referenceDocument: input.idempotencyKey, productId, warehouseId: fromWarehouseId },
-    });
-    if (existing) {
-      const fromStock = await tx.warehouseStock.findUnique({
-        where: { productId_warehouseId: { productId, warehouseId: fromWarehouseId } },
+    const transferOpDelegate = (tx as any).stockTransferOperation;
+    if (transferOpDelegate?.findUnique) {
+      const existingOp = await transferOpDelegate.findUnique({
+        where: {
+          organizationId_idempotencyKey: {
+            organizationId: input.organizationId,
+            idempotencyKey: input.idempotencyKey,
+          },
+        },
+        include: {
+          lines: {
+            include: { outMovement: true, inMovement: true },
+            orderBy: { lineNumber: 'asc' },
+          },
+        },
       });
-      const toStock = await tx.warehouseStock.findUnique({
-        where: { productId_warehouseId: { productId, warehouseId: toWarehouseId } },
+      if (existingOp) {
+        if (existingOp.payloadHash !== transferPayloadHash) {
+          throw new AppError(
+            409,
+            'IDEMPOTENCY_CONFLICT',
+            `Idempotency key "${input.idempotencyKey}" was already used with a different transfer payload`
+          );
+        }
+        const fromStock = await tx.warehouseStock.findUnique({
+          where: { productId_warehouseId: { productId, warehouseId: fromWarehouseId } },
+        });
+        const toStock = await tx.warehouseStock.findUnique({
+          where: { productId_warehouseId: { productId, warehouseId: toWarehouseId } },
+        });
+        const firstLine = existingOp.lines?.[0];
+        return {
+          outMovement: firstLine?.outMovement ?? null,
+          inMovement: firstLine?.inMovement ?? null,
+          fromStockLevel: fromStock,
+          toStockLevel: toStock,
+        };
+      }
+    } else {
+      const existing = await tx.stockMovement.findFirst({
+        where: {
+          referenceDocument: idempotencyReference(input.idempotencyKey),
+          productId,
+          warehouseId: fromWarehouseId,
+          warehouse: { branch: { organizationId: input.organizationId } },
+        },
       });
-      return { outMovement: existing, inMovement: existing, fromStockLevel: fromStock, toStockLevel: toStock };
+      if (existing) {
+        const payloadMatches =
+          existing.productId === productId &&
+          existing.warehouseId === fromWarehouseId &&
+          existing.movementType === StockMovementType.TRANSFER_OUT &&
+          dec(existing.quantity).equals(quantity);
+        if (!payloadMatches) {
+          throw new AppError(
+            409,
+            'IDEMPOTENCY_CONFLICT',
+            `Idempotency key "${input.idempotencyKey}" was already used with a different payload`
+          );
+        }
+        const fromStock = await tx.warehouseStock.findUnique({
+          where: { productId_warehouseId: { productId, warehouseId: fromWarehouseId } },
+        });
+        const toStock = await tx.warehouseStock.findUnique({
+          where: { productId_warehouseId: { productId, warehouseId: toWarehouseId } },
+        });
+        return { outMovement: existing, inMovement: existing, fromStockLevel: fromStock, toStockLevel: toStock };
+      }
     }
   }
 
@@ -791,8 +911,44 @@ export async function transferStock(
     throw new AppError(400, 'INSUFFICIENT_STOCK', 'Insufficient stock in source warehouse (concurrent transfer?)');
   }
 
+  // ── Create parent StockTransferOperation + StockTransferLine if idempotent ──
+  const transferOpDelegate = (tx as any).stockTransferOperation;
+  const transferLineDelegate = (tx as any).stockTransferLine;
+  let transferLineId: string | null = null;
+
+  if (input.idempotencyKey && transferOpDelegate?.create && transferLineDelegate?.create) {
+    const transferOp = await transferOpDelegate.create({
+      data: {
+        organizationId: input.organizationId,
+        idempotencyKey: input.idempotencyKey,
+        payloadHash: transferPayloadHash!,
+        payloadVersion: 1,
+        sourceWarehouseId: fromWarehouseId,
+        destWarehouseId: toWarehouseId,
+        status: 'COMPLETED',
+        completedAt: new Date(),
+      },
+    });
+    const transferLine = await transferLineDelegate.create({
+      data: {
+        transferOperationId: transferOp.id,
+        lineNumber: 1,
+        productId,
+        quantity,
+        unitCost: input.unitCost ?? null,
+      },
+    });
+    transferLineId = transferLine.id;
+  }
+
   // ── Create TRANSFER_OUT movement ──
-  const refDoc = input.idempotencyKey || referenceDocument || null;
+  // Transfer legs do NOT set StockMovement.idempotencyKey (the parent
+  // StockTransferOperation owns the tenant-scoped idempotencyKey).
+  const refDoc = transferLineId
+    ? referenceDocument || null
+    : input.idempotencyKey
+      ? idempotencyReference(input.idempotencyKey)
+      : referenceDocument || null;
 
   const outMovement = await tx.stockMovement.create({
     data: {
@@ -806,6 +962,8 @@ export async function transferStock(
       notes: notes ? `${notes} (Transfer out)` : 'Transfer out',
       costLayerIds: transferredLayerIds,
       valuationMethod: product.costingMethod || CostingMethod.FIFO,
+      organizationId: input.organizationId,
+      ...(transferLineId ? { transferLineId } : {}),
     },
   });
 
@@ -839,8 +997,20 @@ export async function transferStock(
       notes: notes ? `${notes} (Transfer in)` : 'Transfer in',
       costLayerIds: transferredLayerIds,
       valuationMethod: product.costingMethod || CostingMethod.FIFO,
+      organizationId: input.organizationId,
+      ...(transferLineId ? { transferLineId } : {}),
     },
   });
+
+  if (transferLineId && transferLineDelegate?.update) {
+    await transferLineDelegate.update({
+      where: { id: transferLineId },
+      data: {
+        outMovementId: outMovement.id,
+        inMovementId: inMovement.id,
+      },
+    });
+  }
 
   // ── Increment destination stock level ──
   const updatedToStock = await tx.warehouseStock.update({

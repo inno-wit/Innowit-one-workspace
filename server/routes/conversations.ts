@@ -296,7 +296,7 @@ router.post('/group', authenticateToken, validateBody(z.object({
       organizationId,
       createdById: userId,
       participants: {
-        create: participantIds.map(id => ({
+        create: participantIds.map((id: string) => ({
           userId: id,
           role: id === userId ? 'ADMIN' : 'MEMBER',
         })),
@@ -315,7 +315,7 @@ router.post('/group', authenticateToken, validateBody(z.object({
 // POST /api/conversations/:id/read - Mark conversation as read
 // Cursor only advances forward monotonically (never backwards)
 router.post('/:id/read', authenticateToken, validateParams(conversationParamsSchema), asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
-  const { id }: { id: string } = req.params;
+  const id = req.params.id as string;
   const { messageId } = req.body;
   const userId = req.user!.userId;
   const organizationId = req.user!.organizationId;

@@ -80,7 +80,7 @@ router.post('/', authenticateToken, validateBody(createMeetingSchema), asyncHand
       organizationId,
       status: 'SCHEDULED',
       participants: {
-        create: (participantIds || []).map(id => ({
+        create: (participantIds || []).map((id: string) => ({
           userId: id,
           role: id === userId ? 'HOST' : 'PARTICIPANT',
         })),
@@ -166,7 +166,7 @@ router.get('/:id', authenticateToken, validateParams(meetingParamsSchema), async
 
 // POST /api/meetings/:id/join - Join meeting (get credentials)
 router.post('/:id/join', authenticateToken, validateParams(meetingParamsSchema), asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
-  const { id }: { id: string } = req.params;
+  const id = req.params.id as string;
   const userId = req.user!.userId;
   const organizationId = req.user!.organizationId;
 
@@ -225,7 +225,7 @@ router.post('/:id/join', authenticateToken, validateParams(meetingParamsSchema),
 
 // POST /api/meetings/:id/leave
 router.post('/:id/leave', authenticateToken, validateParams(meetingParamsSchema), asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
-  const { id }: { id: string } = req.params;
+  const id = req.params.id as string;
   const userId = req.user!.userId;
 
   await prisma.meetingParticipant.updateMany({
@@ -238,7 +238,7 @@ router.post('/:id/leave', authenticateToken, validateParams(meetingParamsSchema)
 
 // POST /api/meetings/:id/end
 router.post('/:id/end', authenticateToken, validateParams(meetingParamsSchema), asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
-  const { id }: { id: string } = req.params;
+  const id = req.params.id as string;
   const userId = req.user!.userId;
   const userRole = req.user!.role;
 

@@ -255,7 +255,7 @@ router.get('/queue/:id', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN', 'F
     include: {
       salesInvoice: {
         include: {
-          customer: { select: { id: true, name: true, customerCode: true, kraPin: true } },
+          customer: { select: { id: true, organizationId: true, name: true, customerCode: true, kraPin: true } },
           branch: { select: { id: true, name: true } },
           items: { include: { product: true } },
         },

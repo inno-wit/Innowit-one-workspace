@@ -34,7 +34,14 @@ export type MappingKey =
   | 'retainedEarningsAccountId'
   | 'defaultRevenueAccountId'
   | 'defaultExpenseAccountId'
-  | 'defaultCashAccountId';
+  | 'defaultCashAccountId'
+  | 'inventoryAssetAccountId'
+  | 'inventoryAdjustmentGainAccountId'
+  | 'inventoryAdjustmentLossAccountId'
+  | 'wipAccountId'
+  | 'finishedGoodsAccountId'
+  | 'productionVarianceGainAccountId'
+  | 'productionVarianceLossAccountId';
 
 /**
  * Fallback selector used when the profile mapping is empty. This lets a freshly
@@ -60,6 +67,32 @@ const FALLBACK_WHERE: Record<MappingKey, Prisma.AccountWhereInput> = {
       { accountNumber: { in: ['1000', '1010', '1011'] } },
     ],
   },
+  // ── Inventory / production accounts (R2 mandatory accounting) ─────────────
+  inventoryAssetAccountId: {
+    type: 'ASSET',
+    OR: [
+      { name: { contains: 'Inventory', mode: 'insensitive' } },
+      { name: { contains: 'Stock', mode: 'insensitive' } },
+    ],
+  },
+  inventoryAdjustmentGainAccountId: { type: 'REVENUE' },
+  inventoryAdjustmentLossAccountId: { type: 'EXPENSE' },
+  wipAccountId: {
+    type: 'ASSET',
+    OR: [
+      { name: { contains: 'WIP', mode: 'insensitive' } },
+      { name: { contains: 'Work In Progress', mode: 'insensitive' } },
+    ],
+  },
+  finishedGoodsAccountId: {
+    type: 'ASSET',
+    OR: [
+      { name: { contains: 'Finished', mode: 'insensitive' } },
+      { name: { contains: 'Finished Goods', mode: 'insensitive' } },
+    ],
+  },
+  productionVarianceGainAccountId: { type: 'REVENUE' },
+  productionVarianceLossAccountId: { type: 'EXPENSE' },
 };
 
 export interface ResolvedAccount {
@@ -120,7 +153,11 @@ export async function requireMappedAccount(
   options: { requirePostable?: boolean } = {}
 ): Promise<ResolvedAccount> {
   const profile = await getAccountingProfile(tx, organizationId);
-  const mappedId = profile[key] as string | null;
+  // Mapping columns are read through a record: a role whose column is not yet
+  // present on the generated client (or is null) resolves to `undefined` and
+  // therefore falls through to FALLBACK_WHERE, never to a literal account.
+  const mappingColumns = profile as unknown as Record<string, string | null | undefined>;
+  const mappedId = mappingColumns[key] ?? null;
 
   let account = mappedId
     ? await tx.account.findFirst({

@@ -1,9 +1,13 @@
 import { Router, Response } from 'express';
 import { z } from 'zod';
+import { Prisma } from '@prisma/client';
 import { prisma } from '../prisma';
 import { authenticateToken, AuthenticatedRequest, authorize, UserRole } from '../middleware/auth';
 import { validateBody, validateParams, validateQuery } from '../middleware/validation';
 import { asyncHandler, AppError } from '../middleware/errorHandler';
+import { postJournalInTransaction, PostingLineInput } from '../services/accounting/journal';
+import { requireMappedAccount } from '../services/accounting/context';
+import { dec, ZERO } from '../services/accounting/money';
 
 const router = Router();
 
@@ -71,8 +75,8 @@ router.get('/', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN', 'HR_MANAGER
 router.get('/:id', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN', 'HR_MANAGER', 'FINANCE_MANAGER', 'EXECUTIVE'), validateParams(payrollParamsSchema), asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
   const { id } = req.params;
 
-  const run = await prisma.payrollRun.findUnique({
-    where: { id },
+  const run = await prisma.payrollRun.findFirst({
+    where: { id, organizationId: req.user!.organizationId },
     include: {
       payslips: {
         include: {
@@ -97,10 +101,11 @@ router.get('/:id', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN', 'HR_MANA
 // POST /api/payroll (Create payroll run)
 router.post('/', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN', 'HR_MANAGER', 'FINANCE_MANAGER'), validateBody(createPayrollRunSchema), asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
   const { month, year } = req.body;
+  const organizationId = req.user!.organizationId;
 
-  // Check if payroll run already exists for this month/year
+  // Check if payroll run already exists for this month/year (tenant-scoped)
   const existing = await prisma.payrollRun.findUnique({
-    where: { month_year: { month, year } },
+    where: { organizationId_month_year: { organizationId, month, year } },
   });
 
   if (existing) {
@@ -108,7 +113,15 @@ router.post('/', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN', 'HR_MANAGE
   }
 
   const run = await prisma.payrollRun.create({
-    data: { organizationId: req.user!.organizationId, month, year },
+    data: {
+      organizationId,
+      month,
+      year,
+      // Totals are recalculated when payslips are added; the schema requires them.
+      totalGross: ZERO,
+      totalTax: ZERO,
+      totalNet: ZERO,
+    },
   });
 
   res.status(201).json({ data: run });
@@ -119,8 +132,8 @@ router.post('/:id/payslips', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN'
   const { id } = req.params;
   const { payslips } = req.body;
 
-  const run = await prisma.payrollRun.findUnique({
-    where: { id },
+  const run = await prisma.payrollRun.findFirst({
+    where: { id, organizationId: req.user!.organizationId },
   });
 
   if (!run) {
@@ -156,15 +169,15 @@ router.post('/:id/payslips', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN'
     throw new AppError(409, 'DUPLICATE_PAYSLIP', 'Some employees already have payslips for this run');
   }
 
-  // Calculate totals
-  let totalGross = 0;
-  let totalTax = 0;
-  let totalNet = 0;
+  // Calculate totals with Decimal-safe arithmetic (never float accumulation on money)
+  let totalGross = ZERO;
+  let totalTax = ZERO;
+  let totalNet = ZERO;
 
   const payslipData = payslips.map((p: any) => {
-    totalGross += p.grossPay;
-    totalTax += p.payeTax;
-    totalNet += p.netPay;
+    totalGross = totalGross.plus(dec(p.grossPay));
+    totalTax = totalTax.plus(dec(p.payeTax));
+    totalNet = totalNet.plus(dec(p.netPay));
     return {
       ...p,
       payrollRunId: id,
@@ -194,11 +207,121 @@ router.post('/:id/payslips', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN'
 }));
 
 // POST /api/payroll/:id/approve
+//
+// Posts a single, balanced payroll journal through the canonical Phase 4
+// posting engine (services/accounting/journal) and lets that engine own every
+// ledger invariant: exact debit/credit equality, Decimal-safe money, fiscal
+// period lock enforcement, document sequencing, audit and idempotency.
+//
+// Account mapping (resolved in one place, never as scattered literals):
+//   • Wages expense  (debit  gross)   -> dedicated payroll expense account,
+//                                       else the profile's default expense account.
+//   • PAYE payable   (credit PAYE)    -> liability account named PAYE / Income Tax.
+//   • NSSF payable   (credit NSSF)    -> liability account named NSSF / Social Security.
+//   • NHIF payable   (credit NHIF)    -> liability account named NHIF / SHIF / Health.
+//   • Housing levy   (credit Housing) -> liability account named Housing.
+//   • Net pay        (credit Net)     -> bank/cash account from the accounting profile.
+// Statutory liabilities are only required when the corresponding total is > 0.
+//
+// NOTE: Kenya has replaced NHIF with SHIF (Social Health Insurance Fund). This
+// handler still posts the legacy `nhifDeduction` column and labels the liability
+// "NHIF/SHIF". The deduction itself should migrate to SHIF under an
+// effective-dated payroll rule engine (rate/ceiling as data, not code). That is
+// intentionally NOT implemented here.
+interface PayrollGlAccount {
+  id: string;
+  accountNumber: string;
+  name: string;
+}
+
+interface PayrollTotals {
+  gross: Prisma.Decimal;
+  paye: Prisma.Decimal;
+  nssf: Prisma.Decimal;
+  nhif: Prisma.Decimal;
+  housing: Prisma.Decimal;
+  net: Prisma.Decimal;
+}
+
+function toAccountRef(account: { id: string; accountNumber: string; name: string }): PayrollGlAccount {
+  return { id: account.id, accountNumber: account.accountNumber, name: account.name };
+}
+
+async function findPostableAccount(
+  tx: Prisma.TransactionClient,
+  organizationId: string,
+  type: 'ASSET' | 'LIABILITY' | 'EXPENSE',
+  keywords: string[]
+): Promise<PayrollGlAccount | null> {
+  const account = await tx.account.findFirst({
+    where: {
+      organizationId,
+      isActive: true,
+      isPostable: true,
+      type,
+      OR: keywords.map((keyword) => ({
+        name: { contains: keyword, mode: 'insensitive' as const },
+      })),
+    },
+    orderBy: { accountNumber: 'asc' },
+    select: { id: true, accountNumber: true, name: true },
+  });
+  return account;
+}
+
+/**
+ * Resolve every GL account a payroll posting needs, centralised so the mapping
+ * lives in exactly one place. Profile-backed roles use the Phase 4 mapping
+ * helpers; payroll-specific statutory roles use documented name lookups.
+ */
+async function resolvePayrollAccounts(
+  tx: Prisma.TransactionClient,
+  organizationId: string,
+  totals: PayrollTotals
+): Promise<{
+  wages: PayrollGlAccount;
+  paye: PayrollGlAccount | null;
+  nssf: PayrollGlAccount | null;
+  nhif: PayrollGlAccount | null;
+  housing: PayrollGlAccount | null;
+  netPay: PayrollGlAccount;
+}> {
+  const wages =
+    (await findPostableAccount(tx, organizationId, 'EXPENSE', ['salar', 'wage', 'payroll'])) ??
+    toAccountRef(await requireMappedAccount(tx, organizationId, 'defaultExpenseAccountId'));
+
+  const netPay = toAccountRef(await requireMappedAccount(tx, organizationId, 'defaultCashAccountId'));
+
+  const paye = await findPostableAccount(tx, organizationId, 'LIABILITY', ['paye', 'income tax']);
+  const nssf = await findPostableAccount(tx, organizationId, 'LIABILITY', ['nssf', 'social security']);
+  const nhif = await findPostableAccount(tx, organizationId, 'LIABILITY', ['nhif', 'shif', 'health']);
+  const housing = await findPostableAccount(tx, organizationId, 'LIABILITY', ['housing']);
+
+  const missing: string[] = [];
+  if (totals.paye.greaterThan(0) && !paye) missing.push('PAYE');
+  if (totals.nssf.greaterThan(0) && !nssf) missing.push('NSSF');
+  if (totals.nhif.greaterThan(0) && !nhif) missing.push('NHIF/SHIF');
+  if (totals.housing.greaterThan(0) && !housing) missing.push('Housing Levy');
+
+  if (missing.length > 0) {
+    throw new AppError(
+      400,
+      'PAYROLL_ACCOUNT_MAPPING_REQUIRED',
+      `No general ledger liability account is configured for: ${missing.join(', ')}. Add the statutory payable accounts (or zero the deductions) before posting.`,
+      { missing }
+    );
+  }
+
+  return { wages, paye, nssf, nhif, housing, netPay };
+}
+
 router.post('/:id/approve', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN', 'HR_MANAGER', 'FINANCE_MANAGER'), validateParams(payrollParamsSchema), asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
   const { id } = req.params;
+  const organizationId = req.user!.organizationId;
+  const userId = req.user!.userId;
 
-  const run = await prisma.payrollRun.findUnique({
-    where: { id },
+  const run = await prisma.payrollRun.findFirst({
+    where: { id, organizationId },
     include: { payslips: true },
   });
 
@@ -214,110 +337,102 @@ router.post('/:id/approve', authenticateToken, authorize('SUPER_ADMIN', 'ADMIN',
     throw new AppError(400, 'NO_PAYSLIPS', 'Cannot approve payroll run without payslips');
   }
 
-  // Get accounts for journal entry
-  const accounts = await prisma.account.findMany({
-    where: { 
-      organizationId: req.user!.organizationId,
-      isActive: true,
-    },
-  });
-
-  const wagesAccount = accounts.find(a => a.accountNumber === '5000') || accounts.find(a => a.type === 'EXPENSE');
-  const taxAccount = accounts.find(a => a.accountNumber === '2300') || accounts.find(a => a.type === 'LIABILITY');
-  const nssfAccount = accounts.find(a => a.accountNumber === '2310') || accounts.find(a => a.type === 'LIABILITY');
-  const nhifAccount = accounts.find(a => a.accountNumber === '2320') || accounts.find(a => a.type === 'LIABILITY');
-  const housingAccount = accounts.find(a => a.accountNumber === '2330') || accounts.find(a => a.type === 'LIABILITY');
-  const bankAccount = accounts.find(a => a.accountNumber === '1000') || accounts.find(a => a.type === 'ASSET');
-
-  if (!wagesAccount || !taxAccount || !nssfAccount || !nhifAccount || !housingAccount || !bankAccount) {
-    throw new AppError(400, 'MISSING_ACCOUNTS', 'Required payroll accounts not configured');
+  // Aggregate the statutory deductions with Decimal arithmetic. The run's
+  // gross/tax/net totals were derived from these same payslips, so the journal
+  // balances: gross = net + PAYE + NSSF + NHIF + Housing Levy.
+  let nssfTotal = ZERO;
+  let nhifTotal = ZERO;
+  let housingTotal = ZERO;
+  for (const payslip of run.payslips) {
+    nssfTotal = nssfTotal.plus(dec(payslip.nssfDeduction));
+    nhifTotal = nhifTotal.plus(dec(payslip.nhifDeduction));
+    housingTotal = housingTotal.plus(dec(payslip.housingLevy));
   }
 
+  const totals: PayrollTotals = {
+    gross: dec(run.totalGross),
+    paye: dec(run.totalTax),
+    nssf: nssfTotal,
+    nhif: nhifTotal,
+    housing: housingTotal,
+    net: dec(run.totalNet),
+  };
+
+  if (!totals.gross.greaterThan(0)) {
+    throw new AppError(400, 'INVALID_PAYROLL_TOTALS', 'Payroll run has no gross pay to post');
+  }
+
+  // Anchor the posting date to UTC so it resolves to the correct monthly
+  // accounting period (local midnight in UTC+3 would otherwise fall into the
+  // previous month).
+  const postingDate = new Date(Date.UTC(run.year, run.month - 1, 1));
+
   const updatedRun = await prisma.$transaction(async (tx) => {
-    // Create journal entry
-    const entryNumber = `JE-PR-${run.year}-${String(run.month).padStart(2, '0')}`;
-    
-    const journalEntry = await tx.journalEntry.create({
-      data: {
-        organizationId: req.user!.organizationId,
-        entryNumber,
-        postingDate: new Date(run.year, run.month - 1, 1),
-        sourceModule: 'PAYROLL',
-        sourceId: run.id,
-        description: `Payroll ${run.month}/${run.year}`,
-        lines: {
-          create: [
-            {
-              accountId: wagesAccount.id,
-              description: 'Wages & Salaries',
-              debit: run.totalGross,
-              credit: 0,
-            },
-            {
-              accountId: taxAccount.id,
-              description: 'PAYE Tax Payable',
-              debit: 0,
-              credit: run.totalTax,
-            },
-            {
-              accountId: nssfAccount.id,
-              description: 'NSSF Payable',
-              debit: 0,
-              credit: run.payslips.reduce((sum, p) => sum + Number(p.nssfDeduction), 0),
-            },
-            {
-              accountId: nhifAccount.id,
-              description: 'NHIF Payable',
-              debit: 0,
-              credit: run.payslips.reduce((sum, p) => sum + Number(p.nhifDeduction), 0),
-            },
-            {
-              accountId: housingAccount.id,
-              description: 'Housing Levy Payable',
-              debit: 0,
-              credit: run.payslips.reduce((sum, p) => sum + Number(p.housingLevy), 0),
-            },
-            {
-              accountId: bankAccount.id,
-              description: 'Net Pay - Bank Transfer',
-              debit: 0,
-              credit: run.totalNet,
-            },
-          ],
-        },
+    // Idempotency pre-check: a run must never produce a second payroll journal.
+    // The journal engine also dedupes on sourceKey, so a concurrent retry cannot
+    // double-post either.
+    const existingJournal = await tx.journalEntry.findFirst({
+      where: { organizationId, sourceModule: 'PAYROLL', sourceId: run.id },
+      select: { id: true },
+    });
+
+    if (existingJournal) {
+      return tx.payrollRun.update({
+        where: { id },
+        data: { isApproved: true, postedToGl: true },
+      });
+    }
+
+    const accounts = await resolvePayrollAccounts(tx, organizationId, totals);
+
+    const lines: PostingLineInput[] = [
+      {
+        accountId: accounts.wages.id,
+        description: 'Wages & Salaries',
+        debit: totals.gross,
       },
+    ];
+
+    if (accounts.paye && totals.paye.greaterThan(0)) {
+      lines.push({ accountId: accounts.paye.id, description: 'PAYE Tax Payable', credit: totals.paye });
+    }
+    if (accounts.nssf && totals.nssf.greaterThan(0)) {
+      lines.push({ accountId: accounts.nssf.id, description: 'NSSF Payable', credit: totals.nssf });
+    }
+    if (accounts.nhif && totals.nhif.greaterThan(0)) {
+      lines.push({ accountId: accounts.nhif.id, description: 'NHIF/SHIF Payable', credit: totals.nhif });
+    }
+    if (accounts.housing && totals.housing.greaterThan(0)) {
+      lines.push({ accountId: accounts.housing.id, description: 'Housing Levy Payable', credit: totals.housing });
+    }
+    if (totals.net.greaterThan(0)) {
+      lines.push({ accountId: accounts.netPay.id, description: 'Net Pay - Bank Transfer', credit: totals.net });
+    }
+
+    // The journal engine owns account balances, period locks, sequencing,
+    // balance enforcement, audit and domain events. We never touch
+    // Account.currentBalance here.
+    await postJournalInTransaction(tx, {
+      organizationId,
+      branchId: req.user!.branchId ?? null,
+      postingDate,
+      description: `Payroll ${run.month}/${run.year}`,
+      sourceModule: 'PAYROLL',
+      sourceId: run.id,
+      sourceKey: `payroll-run:${run.id}`,
+      transactionRef: `PR-${run.year}-${String(run.month).padStart(2, '0')}`,
+      status: 'POSTED',
+      // Net pay settles into a bank/cash account, which is commonly a control
+      // account in Phase 4 charts, so posting through it is permitted.
+      allowControlAccounts: true,
+      createdBy: userId,
+      postedBy: userId,
+      lines,
     });
 
-    // Update balances
-    await tx.account.update({
-      where: { id: wagesAccount.id },
-      data: { currentBalance: { increment: run.totalGross } },
-    });
-    await tx.account.update({
-      where: { id: taxAccount.id },
-      data: { currentBalance: { increment: -run.totalTax } },
-    });
-    await tx.account.update({
-      where: { id: nssfAccount.id },
-      data: { currentBalance: { increment: -run.payslips.reduce((sum, p) => sum + Number(p.nssfDeduction), 0) } },
-    });
-    await tx.account.update({
-      where: { id: nhifAccount.id },
-      data: { currentBalance: { increment: -run.payslips.reduce((sum, p) => sum + Number(p.nhifDeduction), 0) } },
-    });
-    await tx.account.update({
-      where: { id: housingAccount.id },
-      data: { currentBalance: { increment: -run.payslips.reduce((sum, p) => sum + Number(p.housingLevy), 0) } },
-    });
-    await tx.account.update({
-      where: { id: bankAccount.id },
-      data: { currentBalance: { increment: -run.totalNet } },
-    });
-
-    // Mark as approved and posted to GL
     return tx.payrollRun.update({
       where: { id },
-      data: { 
+      data: {
         isApproved: true,
         postedToGl: true,
       },
@@ -334,17 +449,16 @@ router.get('/:id/payslip/:employeeId', authenticateToken, authorize('SUPER_ADMIN
 })), asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
   const { id, employeeId } = req.params;
 
-  const payslip = await prisma.payslip.findUnique({
+  const payslip = await prisma.payslip.findFirst({
     where: {
-      payrollRunId_employeeId: {
-        payrollRunId: id,
-        employeeId,
-      },
+      payrollRunId: id,
+      employeeId,
+      payrollRun: { organizationId: req.user!.organizationId },
     },
     include: {
       employee: {
         include: {
-          user: { select: { id: true, fullName: true, email: true } },
+          user: { select: { id: true, fullName: true, email: true, organizationId: true } },
           department: { select: { id: true, name: true } },
         },
       },

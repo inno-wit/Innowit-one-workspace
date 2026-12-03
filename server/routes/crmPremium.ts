@@ -606,7 +606,7 @@ router.post('/custom-fields/values', authorize('SUPER_ADMIN', 'ADMIN', 'SALES_MA
       }
     }
   } catch (e) {
-    throw new AppError(400, 'INVALID_VALUE', `Invalid value for field type ${definition.fieldType}: ${e.message}`);
+    throw new AppError(400, 'INVALID_VALUE', `Invalid value for field type ${definition.fieldType}: ${(e as Error).message}`);
   }
 
   const existing = await prisma.customFieldValue.findUnique({
@@ -667,7 +667,7 @@ router.put('/custom-fields/values/:id', authorize('SUPER_ADMIN', 'ADMIN', 'SALES
       }
     }
   } catch (e) {
-    throw new AppError(400, 'INVALID_VALUE', `Invalid value for field type ${definition.fieldType}: ${e.message}`);
+    throw new AppError(400, 'INVALID_VALUE', `Invalid value for field type ${definition.fieldType}: ${(e as Error).message}`);
   }
 
   const updated = await prisma.customFieldValue.update({
@@ -793,7 +793,7 @@ router.post('/export', authorize('SUPER_ADMIN', 'ADMIN', 'SALES_MANAGER', 'SALES
     ACTIVITY: ['id', 'customerId', 'dealId', 'type', 'title', 'description', 'actorId', 'occurredAt', 'createdAt'],
   };
 
-  const columns = columnsJson ? JSON.parse(columnsJson) : (defaultColumns[entityType] || []);
+  const columns = columnsJson ? JSON.parse(columnsJson) : (defaultColumns[entityType as keyof typeof defaultColumns] || []);
   const sort = sortJson ? JSON.parse(sortJson) : { createdAt: 'desc' };
 
   // Fetch data
@@ -813,7 +813,7 @@ router.post('/export', authorize('SUPER_ADMIN', 'ADMIN', 'SALES_MANAGER', 'SALES
   const data = await Model.findMany({
     where: entityType === 'ACTIVITY' ? { organizationId: tenant.organizationId, ...filters } : where,
     orderBy: sort,
-    select: columns.reduce((acc, col) => ({ ...acc, [col]: true }), {}),
+    select: columns.reduce((acc: Record<string, boolean>, col: string) => ({ ...acc, [col]: true }), {}),
     take: 10000, // Limit export size
   });
 
@@ -821,12 +821,12 @@ router.post('/export', authorize('SUPER_ADMIN', 'ADMIN', 'SALES_MANAGER', 'SALES
   let output: string;
   if (format === 'CSV') {
     const headers = columns.join(',');
-    const rows = data.map((row: any) => columns.map(col => {
+    const rows = data.map((row: any) => columns.map((col: string) => {
       const val = row[col];
       if (val === null || val === undefined) return '';
       if (typeof val === 'object') return JSON.stringify(val);
       return String(val).replace(/"/g, '""');
-    }).map(v => `"${v}"`).join(','));
+    }).map((v: string) => `"${v}"`).join(','));
     output = [headers, ...rows].join('\n');
   } else if (format === 'JSON') {
     output = JSON.stringify(data, null, 2);
@@ -945,10 +945,10 @@ router.put('/workflows/rules/:id', authorize('SUPER_ADMIN', 'ADMIN'), validatePa
 
   // Validate JSON fields
   if (data.conditionsJson) {
-    try { JSON.parse(data.conditionsJson); } catch { throw new AppError(400, 'INVALID_CONDITIONS'); }
+    try { JSON.parse(data.conditionsJson); } catch { throw new AppError(400, 'INVALID_CONDITIONS', 'Invalid conditions JSON'); }
   }
   if (data.actionConfigJson) {
-    try { JSON.parse(data.actionConfigJson); } catch { throw new AppError(400, 'INVALID_ACTION_CONFIG'); }
+    try { JSON.parse(data.actionConfigJson); } catch { throw new AppError(400, 'INVALID_ACTION_CONFIG', 'Invalid action config JSON'); }
   }
 
   const updated = await prisma.automationRule.update({
@@ -1008,7 +1008,7 @@ router.post('/workflows/rules/:id/execute', authorize('SUPER_ADMIN', 'ADMIN'), v
       status: 'SUCCESS',
       matchedEntityCount: 0,
       details: 'Manual execution triggered',
-      actionSummary: rule.actionLabel,
+      actionSummary: rule.actionType,
     },
   });
 

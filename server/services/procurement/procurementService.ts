@@ -703,59 +703,22 @@ export async function createGRN(
     }
   }
 
-  // ── GL Posting: Dr Inventory/Expense / Cr AP Control (Posting Matrix Row #7) ──
+  // ── GL Posting: Dr Inventory Asset / Cr AP Control (Posting Matrix Row #7) ──
+  // R2 mandatory accounting: both accounts are required. A missing mapping throws
+  // ACCOUNT_MAPPING_REQUIRED and rolls the GRN, its stock movements and the
+  // journal back together — a receipt never commits without its GL entry.
   let journal: any = null;
   if (dec(totalAmount).gt(ZERO)) {
-    try {
-      await getAccountingProfile(tx, organizationId);
-
-      // Cr: AP Control Account
-      const apAccount = await requireMappedAccount(tx, organizationId, 'apControlAccountId');
-
-      // Dr: Default Expense (inventory/GRNI clearing) — non-fatal if unmapped
-      let inventoryAccountId: string | null = null;
-      try {
-        const invAccount = await requireMappedAccount(tx, organizationId, 'defaultExpenseAccountId');
-        inventoryAccountId = invAccount.id;
-      } catch (e: any) {
-        if (e?.code !== 'ACCOUNT_MAPPING_REQUIRED') throw e;
-      }
-
-      if (inventoryAccountId) {
-        const result = await postJournalInTransaction(tx, {
-          organizationId,
-          branchId,
-          postingDate: receivedDate,
-          description: `GRN ${grn.grnNumber} stock receipt`,
-          sourceModule: 'procurement',
-          sourceId: grn.id,
-          sourceKey: `procurement:grn:${grn.id}`,
-          createdBy: receivedById,
-          allowControlAccounts: true,
-          lines: [
-            {
-              accountId: inventoryAccountId,
-              description: `Inventory in — GRN ${grn.grnNumber}`,
-              debit: money(totalAmount),
-            },
-            {
-              accountId: apAccount.id,
-              description: `AP — GRN ${grn.grnNumber} supplier ${supplierId}`,
-              credit: money(totalAmount),
-            },
-          ],
-        });
-        journal = result.journal;
-
-        // Store journal reference on GRN
-        await tx.goodsReceiptNote.update({
-          where: { id: grn.id },
-          data: { postedJournalId: journal.id },
-        });
-      }
-    } catch (e: any) {
-      if (e?.code !== 'ACCOUNT_MAPPING_REQUIRED') throw e;
-    }
+    journal = await postGRNReceiptGL(tx, {
+      organizationId,
+      branchId,
+      grnId: grn.id,
+      grnNumber: grn.grnNumber,
+      supplierId,
+      receivedDate,
+      receivedById,
+      totalAmount: money(totalAmount),
+    });
   }
 
   await emitDomainEvent(tx, {
@@ -773,6 +736,70 @@ export async function createGRN(
   });
 
   return { grn, inventoryMovements, journal };
+}
+
+/**
+ * Post the GRN stock-receipt journal: Dr Inventory Asset / Cr AP Control.
+ *
+ * R2 mandatory accounting — both accounts are resolved before anything is
+ * written, and neither may be skipped. A missing mapping throws
+ * `ACCOUNT_MAPPING_REQUIRED`, which aborts the whole receipt transaction.
+ *
+ * Exported so the fail-closed policy can be regression-tested without a DB.
+ */
+export async function postGRNReceiptGL(
+  tx: Prisma.TransactionClient,
+  input: {
+    organizationId: string;
+    branchId?: string | null;
+    grnId: string;
+    grnNumber: string;
+    supplierId: string;
+    receivedDate: Date;
+    receivedById?: string | null;
+    totalAmount: Prisma.Decimal;
+  }
+): Promise<any> {
+  const { organizationId, branchId, grnId, grnNumber, supplierId, receivedDate, receivedById, totalAmount } = input;
+
+  await getAccountingProfile(tx, organizationId);
+
+  // Cr: AP Control Account
+  const apAccount = await requireMappedAccount(tx, organizationId, 'apControlAccountId');
+  // Dr: Inventory Asset Account
+  const inventoryAccount = await requireMappedAccount(tx, organizationId, 'inventoryAssetAccountId');
+
+  const result = await postJournalInTransaction(tx, {
+    organizationId,
+    branchId: branchId ?? undefined,
+    postingDate: receivedDate,
+    description: `GRN ${grnNumber} stock receipt`,
+    sourceModule: 'procurement',
+    sourceId: grnId,
+    sourceKey: `procurement:grn:${grnId}`,
+    createdBy: receivedById ?? undefined,
+    allowControlAccounts: true,
+    lines: [
+      {
+        accountId: inventoryAccount.id,
+        description: `Inventory in — GRN ${grnNumber}`,
+        debit: money(totalAmount),
+      },
+      {
+        accountId: apAccount.id,
+        description: `AP — GRN ${grnNumber} supplier ${supplierId}`,
+        credit: money(totalAmount),
+      },
+    ],
+  });
+
+  // Store journal reference on GRN
+  await tx.goodsReceiptNote.update({
+    where: { id: grnId },
+    data: { postedJournalId: result.journal.id },
+  });
+
+  return result.journal;
 }
 
 // ─── approveGRN ───────────────────────────────────────────────────────────────
@@ -899,10 +926,31 @@ export async function runThreeWayMatch(
   } = input;
 
   // Idempotency: return existing match if already run
+  // Organization-scoped lookup: rely on application-level organizationId filter
+  // since the @@unique([supplierBillId, grnId, purchaseOrderId]) is not tenant-scoped
   const existing = await tx.threeWayMatch.findFirst({
-    where: { supplierBillId, grnId, purchaseOrderId },
+    where: { 
+      organizationId, 
+      supplierBillId, 
+      grnId, 
+      purchaseOrderId 
+    },
   });
   if (existing) {
+    // Payload conflict check: if same org reuses same three IDs but different data → conflict
+    if (
+      existing.status !== MatchStatus.EXACT_MATCH &&
+      existing.status !== MatchStatus.APPROVED_EXCEPTION
+    ) {
+      throw new AppError(
+        409,
+        'IDEMPOTENCY_CONFLICT',
+        `Three-way match already exists for organization ${organizationId} with supplierBillId=${supplierBillId}, grnId=${grnId}, purchaseOrderId=${purchaseOrderId} but with status ${existing.status} — cannot replay with different outcome`
+      );
+    }
+    // Note: status EXACT_MATCH / APPROVED_EXCEPTION are idempotent replay-safe;
+    // other statuses (BOTH_VARIANCE, PRICE_VARIANCE, QTY_VARIANCE) indicate
+    // a prior failed/toleranced check and should not be silently replayed.
     return {
       match: existing,
       passed:

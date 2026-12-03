@@ -1,4 +1,4 @@
-import { Router, Response } from 'express';
+import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import crypto from 'crypto';
@@ -102,7 +102,7 @@ router.post('/login', validateBody(loginSchema), asyncHandler(async (req: Authen
 }));
 
 // POST /api/auth/refresh
-router.post('/refresh', validateBody(refreshSchema), asyncHandler(async (req, res) => {
+router.post('/refresh', validateBody(refreshSchema), asyncHandler(async (req: Request, res: Response) => {
   const { refreshToken } = req.body;
 
   // Audit fix AUTH-3: reuse/theft detection. A structurally valid refresh token

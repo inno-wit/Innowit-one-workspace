@@ -4,7 +4,6 @@ import {
   IssueMethod,
   QualityStatus,
   OperationStatus,
-  PrismaClient,
 } from '@prisma/client';
 import { AppError } from '../../middleware/errorHandler';
 import { ZERO, money, mul } from '../accounting/money';
@@ -12,8 +11,6 @@ import * as inventoryService from '../inventory/inventoryService';
 import { getAccountingProfile, requireMappedAccount } from '../accounting/context';
 import { postJournalInTransaction } from '../accounting/journal';
 import { emitDomainEvent } from '../accounting/audit';
-
-const prisma = new PrismaClient();
 
 export interface ProductionOrderResult {
   productionOrder: any;
@@ -523,67 +520,18 @@ export async function completeProductionOrder(
   // Calculate variance
   const variance = money(totalOutputValue).minus(totalMaterialCost);
 
-  // Post to GL - WIP -> FG + Variance
-  // Resolve WIP and Finished Goods accounts from the chart of accounts by account type.
-  // Per the posting matrix: WIP and FG are ASSET/inventory accounts.
-  // If the organization has not configured inventory accounts yet, we fall back to
-  // the defaultExpenseAccountId to avoid blocking completion.
-
-  // Try to find a WIP account (ASSET type with 'WIP' or 'Work In Progress' in the name)
-  const wipAccountRaw = await tx.account.findFirst({
-    where: { organizationId, type: 'ASSET', isPostable: true, isActive: true, name: { contains: 'WIP', mode: 'insensitive' } },
-    select: { id: true },
-  });
-  // Try to find a Finished Goods account
-  const fgAccountRaw = await tx.account.findFirst({
-    where: { organizationId, type: 'ASSET', isPostable: true, isActive: true, name: { contains: 'Finished', mode: 'insensitive' } },
-    select: { id: true },
-  });
-  // Resolve variance account using existing context mapping
-  const varianceAccountResolved = variance.greaterThanOrEqualTo(ZERO)
-    ? await requireMappedAccount(tx, organizationId, 'defaultRevenueAccountId')
-    : await requireMappedAccount(tx, organizationId, 'defaultExpenseAccountId');
-
-  // If WIP or FG accounts not found, use expense/asset accounts as proxies
-  const wipAccount = wipAccountRaw ?? await requireMappedAccount(tx, organizationId, 'defaultExpenseAccountId');
-  const fgAccount = fgAccountRaw ?? await requireMappedAccount(tx, organizationId, 'defaultExpenseAccountId');
-  const varianceAccount = varianceAccountResolved;
-
-  const journalLines = [
-    // Credit WIP (material cost)
-    {
-      accountId: wipAccount.id,
-      description: `Production completion ${order.orderNumber} - WIP relief`,
-      debit: ZERO,
-      credit: totalMaterialCost,
-    },
-    // Debit Finished Goods (output value)
-    {
-      accountId: fgAccount.id,
-      description: `Production completion ${order.orderNumber} - FG receipt`,
-      debit: totalOutputValue,
-      credit: ZERO,
-    },
-  ];
-
-  // Variance
-  if (!variance.equals(ZERO)) {
-    journalLines.push({
-      accountId: varianceAccount.id,
-      description: `Production variance ${order.orderNumber}`,
-      debit: variance.greaterThanOrEqualTo(ZERO) ? variance : ZERO,
-      credit: variance.lessThan(ZERO) ? variance.abs() : ZERO,
-    });
-  }
-
-  const journal = await postJournalInTransaction(tx, {
+  // ── GL posting (R2 mandatory accounting) ───────────────────────────────────
+  // All accounts are resolved inside postProductionCompletionGL before the
+  // journal is written, and the journal is written before the order status
+  // change. A missing mapping therefore throws ACCOUNT_MAPPING_REQUIRED while
+  // the order is still untouched, and the caller's transaction rolls back.
+  const journal = await postProductionCompletionGL(tx, {
     organizationId,
-    postingDate: new Date(),
-    description: `Production completion ${order.orderNumber}`,
-    sourceModule: 'PRODUCTION',
-    sourceId: order.id,
-    sourceKey: `PROD-COMPLETE-${order.id}`,
-    lines: journalLines,
+    orderId: order.id,
+    orderNumber: order.orderNumber,
+    totalMaterialCost,
+    totalOutputValue,
+    variance,
   });
 
   // Update order status
@@ -606,6 +554,78 @@ export async function completeProductionOrder(
   });
 
   return { productionOrder: completed, journalEntryId: journal.journal.id, variance };
+}
+
+/**
+ * Post the production-completion journal: Cr WIP / Dr Finished Goods / variance.
+ *
+ * R2 mandatory accounting — every account is resolved BEFORE the journal is
+ * posted, so a missing mapping throws `ACCOUNT_MAPPING_REQUIRED` before any
+ * mutation and the caller's transaction rolls back. No fallback to
+ * defaultExpenseAccountId, no silent skip.
+ *
+ * Variance sign convention (variance = output value − material cost):
+ *  - variance > 0 (favourable): Cr Production Variance Gain
+ *  - variance < 0 (adverse):    Dr Production Variance Loss
+ *
+ * Exported so the fail-closed policy can be regression-tested without a DB.
+ */
+export async function postProductionCompletionGL(
+  tx: Prisma.TransactionClient,
+  input: {
+    organizationId: string;
+    orderId: string;
+    orderNumber: string;
+    totalMaterialCost: Prisma.Decimal;
+    totalOutputValue: Prisma.Decimal;
+    variance: Prisma.Decimal;
+  }
+): Promise<any> {
+  const { organizationId, orderId, orderNumber, totalMaterialCost, totalOutputValue, variance } = input;
+
+  // ── Validation phase: resolve every account before writing anything ───────
+  const wipAccount = await requireMappedAccount(tx, organizationId, 'wipAccountId');
+  const finishedGoodsAccount = await requireMappedAccount(tx, organizationId, 'finishedGoodsAccountId');
+  const varianceAccount = variance.greaterThanOrEqualTo(ZERO)
+    ? await requireMappedAccount(tx, organizationId, 'productionVarianceGainAccountId')
+    : await requireMappedAccount(tx, organizationId, 'productionVarianceLossAccountId');
+
+  const journalLines = [
+    // Credit WIP (material cost)
+    {
+      accountId: wipAccount.id,
+      description: `Production completion ${orderNumber} - WIP relief`,
+      debit: ZERO,
+      credit: totalMaterialCost,
+    },
+    // Debit Finished Goods (output value)
+    {
+      accountId: finishedGoodsAccount.id,
+      description: `Production completion ${orderNumber} - FG receipt`,
+      debit: totalOutputValue,
+      credit: ZERO,
+    },
+  ];
+
+  // Variance balances the entry: credit a gain when favourable, debit a loss when adverse.
+  if (!variance.equals(ZERO)) {
+    journalLines.push({
+      accountId: varianceAccount.id,
+      description: `Production variance ${orderNumber}`,
+      debit: variance.lessThan(ZERO) ? variance.abs() : ZERO,
+      credit: variance.greaterThan(ZERO) ? variance : ZERO,
+    });
+  }
+
+  return postJournalInTransaction(tx, {
+    organizationId,
+    postingDate: new Date(),
+    description: `Production completion ${orderNumber}`,
+    sourceModule: 'PRODUCTION',
+    sourceId: orderId,
+    sourceKey: `PROD-COMPLETE-${orderId}`,
+    lines: journalLines,
+  });
 }
 
 /**
