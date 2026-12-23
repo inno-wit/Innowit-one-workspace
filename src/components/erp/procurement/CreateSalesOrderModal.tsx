@@ -272,7 +272,8 @@ export function CreateSalesOrderModal({
             </Button>
           </div>
 
-          <table className="w-full text-left text-xs">
+          <div className="overflow-x-auto">
+          <table className="w-full min-w-[540px] text-left text-xs">
             <thead className="bg-[#F8FAFC] text-[11px] font-semibold text-[#54657E] border-b border-[#D8E2EC]">
               <tr>
                 <th className="py-2.5 px-3">Product Description</th>
@@ -345,18 +346,19 @@ export function CreateSalesOrderModal({
               })}
             </tbody>
           </table>
+          </div>
 
           {/* Totals Summary */}
-          <div className="p-4 bg-[#F8FAFC] border-t border-[#D8E2EC] flex flex-col items-end space-y-1.5 text-xs font-mono">
-            <div className="flex items-center justify-between w-64 text-[#54657E]">
+          <div className="p-3 sm:p-4 bg-[#F8FAFC] border-t border-[#D8E2EC] flex flex-col items-stretch sm:items-end space-y-1.5 text-xs font-mono">
+            <div className="flex items-center justify-between w-full sm:w-64 text-[#54657E]">
               <span>Subtotal:</span>
               <span className="tabular-nums font-semibold">{formatKES(subtotal)}</span>
             </div>
-            <div className="flex items-center justify-between w-64 text-[#54657E]">
+            <div className="flex items-center justify-between w-full sm:w-64 text-[#54657E]">
               <span>KRA 16% Output VAT:</span>
               <span className="tabular-nums font-semibold">{formatKES(taxAmount)}</span>
             </div>
-            <div className="flex items-center justify-between w-64 text-sm font-bold text-[#1B2436] pt-1.5 border-t border-[#D8E2EC]">
+            <div className="flex items-center justify-between w-full sm:w-64 text-sm font-bold text-[#1B2436] pt-1.5 border-t border-[#D8E2EC]">
               <span>Total Contract Value:</span>
               <span className="tabular-nums text-[#E03616]">{formatKES(totalAmount)}</span>
             </div>

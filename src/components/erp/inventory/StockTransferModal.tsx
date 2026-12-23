@@ -113,7 +113,7 @@ export function StockTransferModal({
           </select>
         </div>
 
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label className="block text-xs font-semibold text-[#0F172A] mb-1">
               Origin (Source Facility) <span className="text-[#E03616]">*</span>
@@ -149,7 +149,7 @@ export function StockTransferModal({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label className="block text-xs font-semibold text-[#0F172A] mb-1">
               Transfer Quantity (Units) <span className="text-[#E03616]">*</span>

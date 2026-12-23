@@ -33,7 +33,8 @@ import {
   Clock,
   X,
 } from 'lucide-react';
-import { UserRole, SystemModule } from '@/types';
+import { UserRole, SystemModule, ProductTier } from '@/types';
+import { PRODUCT_TIERS } from '@/modules/tier/config';
 import { canViewModule } from '@/modules/auth/rbac';
 import { APP_SHORT_NAME, APP_VERSION_LABEL } from '@/config/appIdentity';
 
@@ -165,18 +166,38 @@ export const NAVIGATION_SECTIONS: NavSection[] = [
   },
 ];
 
+const STARTER_NAV_SECTIONS: NavSection[] = [
+ { id:'starter-overview', title:'Overview', defaultExpanded:true, items:[{id:'starter-dashboard',label:'Dashboard',href:'/starter/dashboard',icon:BarChart3,module:'BI_REPORTS'}]},
+ { id:'starter-sales', title:'Sales', defaultExpanded:true, items:[{id:'starter-pos',label:'Point of Sale',href:'/starter/pos',icon:ShoppingCart,module:'SALES'},{id:'starter-invoices',label:'Invoices',href:'/accounting/invoices',icon:CreditCard,module:'ACCOUNTING'}]},
+ { id:'starter-store', title:'Store Management', defaultExpanded:true, items:[{id:'starter-inventory',label:'Products & Stock',href:'/inventory/products',icon:Package,module:'INVENTORY'},{id:'starter-customers',label:'Customers',href:'/crm/customers',icon:Users,module:'CRM'}]},
+ { id:'starter-tools', title:'Reports & Settings', defaultExpanded:true, items:[{id:'starter-reports',label:'Sales & Expenses',href:'/starter/reports',icon:TrendingUp,module:'BI_REPORTS'},{id:'starter-settings',label:'Store Settings',href:'/starter/settings',icon:Layers,module:'SYSTEM_ADMIN'}]}
+];
+const GROWTH_NAV_SECTIONS: NavSection[] = [
+ { id:'growth-overview', title:'Overview', defaultExpanded:true, items:[{id:'growth-dashboard',label:'Growth Dashboard',href:'/growth/dashboard',icon:BarChart3,module:'BI_REPORTS'}]},
+ { id:'growth-commerce', title:'Commerce', defaultExpanded:true, items:[{id:'growth-pos',label:'Point of Sale',href:'/starter/pos',icon:ShoppingCart,module:'SALES'},{id:'growth-orders',label:'Online & Store Orders',href:'/growth/orders',icon:PackageCheck,module:'SALES'},{id:'growth-inventory',label:'Products & Stock',href:'/inventory/products',icon:Package,module:'INVENTORY'},{id:'growth-invoices',label:'Invoices',href:'/accounting/invoices',icon:CreditCard,module:'ACCOUNTING'}]},
+ { id:'growth-sales', title:'CRM & Sales', defaultExpanded:true, items:[{id:'growth-customers',label:'Customers',href:'/crm/customers',icon:Users,module:'CRM'},{id:'growth-deals',label:'Deals Pipeline',href:'/crm/deals',icon:Briefcase,module:'CRM'},{id:'growth-tasks',label:'Tasks & Activities',href:'/crm/tasks',icon:CheckSquare,module:'CRM'}]},
+ { id:'growth-tools', title:'Business Tools', defaultExpanded:true, items:[{id:'growth-automations',label:'Workflow Automations',href:'/bi/automations',icon:Zap,module:'BI_REPORTS'},{id:'growth-assistant',label:'Business Assistant',href:'/growth/assistant',icon:MessageSquare,module:'BI_REPORTS'},{id:'growth-reports',label:'Sales & Expenses',href:'/starter/reports',icon:TrendingUp,module:'BI_REPORTS'}]}
+];
+function navigationSectionsForTier(tier: ProductTier): NavSection[] {
+ if (tier === 'STARTER') return STARTER_NAV_SECTIONS;
+ if (tier === 'GROWTH') return GROWTH_NAV_SECTIONS;
+ const executive: NavItem = { id:'enterprise-dashboard', label:'Executive Dashboard', href:'/enterprise/dashboard', icon:TrendingUp, module:'BI_REPORTS' };
+ return NAVIGATION_SECTIONS.map(section => section.id === 'bi-automations' ? {...section, items:[executive,...section.items]} : section);
+}
+
 interface SidebarProps {
   currentPath: string;
   onNavigate: (href: string) => void;
   collapsed: boolean;
   onToggleCollapse: () => void;
   userRole: UserRole;
+  productTier?: ProductTier;
   mobileOpen?: boolean;
   onCloseMobile?: () => void;
 }
 
-function sectionForPath(path: string): string | undefined {
-  const match = NAVIGATION_SECTIONS.find((section) =>
+function sectionForPath(path: string, sections: NavSection[] = NAVIGATION_SECTIONS): string | undefined {
+  const match = sections.find((section) =>
     section.items.some((item) => item.href === path)
   );
   return match?.id;
@@ -188,18 +209,20 @@ export function Sidebar({
   collapsed,
   onToggleCollapse,
   userRole,
+  productTier = 'ENTERPRISE',
   mobileOpen = false,
   onCloseMobile,
 }: SidebarProps) {
+  const visibleNavigationSections = useMemo(() => navigationSectionsForTier(productTier), [productTier]);
   const defaultExpansion = useMemo<Record<string, boolean>>(
-    () => Object.fromEntries(NAVIGATION_SECTIONS.map((s) => [s.id, s.defaultExpanded])),
+    () => Object.fromEntries(visibleNavigationSections.map((s) => [s.id, s.defaultExpanded])),
     []
   );
 
   const [expandedSections, setExpandedSections] =
     useState<Record<string, boolean>>(defaultExpansion);
 
-  const activeSectionId = useMemo(() => sectionForPath(currentPath), [currentPath]);
+  const activeSectionId = useMemo(() => sectionForPath(currentPath, visibleNavigationSections), [currentPath, visibleNavigationSections]);
 
   // DEF-013: preserve the active route's visibility. Whenever navigation lands
   // inside a collapsed section, reveal that section without touching the rest.
@@ -307,7 +330,7 @@ export function Sidebar({
                   {APP_SHORT_NAME.split(' ')[0]} <span className="text-[#E03616]">One</span>
                 </span>
                 <span className="text-[10px] text-slate-400 font-mono tracking-wider mt-1">
-                  BUSINESS SUITE
+                  {PRODUCT_TIERS[productTier].badgeText.toUpperCase()}
                 </span>
               </div>
             </div>
@@ -346,7 +369,7 @@ export function Sidebar({
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-4 space-y-4"
         aria-label="Primary navigation"
       >
-        {NAVIGATION_SECTIONS.map((section) => {
+        {visibleNavigationSections.map((section) => {
           const isExpanded = isEffectiveCollapsed ? true : !!expandedSections[section.id];
           const headerId = `nav-section-${section.id}-header`;
           const panelId = `nav-section-${section.id}-items`;

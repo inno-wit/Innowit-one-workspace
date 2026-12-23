@@ -71,7 +71,7 @@ export function CreateSupplierModal({ isOpen, onClose, onAddSupplier }: CreateSu
           />
         </div>
 
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label className="block text-xs font-semibold text-[#0F172A] mb-1">
               KRA Tax PIN <span className="text-[#E03616]">*</span>
@@ -104,7 +104,7 @@ export function CreateSupplierModal({ isOpen, onClose, onAddSupplier }: CreateSu
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label className="block text-xs font-semibold text-[#0F172A] mb-1">
               Contact Person
@@ -136,7 +136,7 @@ export function CreateSupplierModal({ isOpen, onClose, onAddSupplier }: CreateSu
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label className="block text-xs font-semibold text-[#0F172A] mb-1">
               Email Address

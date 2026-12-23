@@ -1,8 +1,9 @@
 import React from 'react';
 import { Modal } from '@/components/ui/Modal';
 import { Badge } from '@/components/ui/Badge';
-import { UserRole, UserSessionPayload, ActionType } from '@/types';
+import { UserRole, UserSessionPayload, ActionType, ProductTier } from '@/types';
 import { ROLE_METADATA, ROLE_PERMISSIONS } from '@/modules/auth/rbac';
+import { PRODUCT_TIERS, PRODUCT_TIER_LIST } from '@/modules/tier/config';
 import { Check, Shield, Lock } from 'lucide-react';
 
 interface RoleSwitcherModalProps {
@@ -11,6 +12,8 @@ interface RoleSwitcherModalProps {
   currentUser: UserSessionPayload;
   onSelectUser: (user: UserSessionPayload) => void;
   allUsers: UserSessionPayload[];
+  productTier?: ProductTier;
+  onSelectTier?: (tier: ProductTier) => void;
 }
 
 export function RoleSwitcherModal({
@@ -19,6 +22,8 @@ export function RoleSwitcherModal({
   currentUser,
   onSelectUser,
   allUsers,
+  productTier,
+  onSelectTier,
 }: RoleSwitcherModalProps) {
   return (
     <Modal
@@ -28,6 +33,35 @@ export function RoleSwitcherModal({
       description="Select an identity to simulate role-based access control, GL posting permissions, and eTIMS tax transmission clearance."
       maxWidth="2xl"
     >
+      {productTier && onSelectTier && (
+        <div className="mb-4 rounded-xl border border-[#E6ECF2] bg-[#F8FAFC] p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+          <div>
+            <div className="text-[12px] font-semibold text-[#0F172A]">Product Tier</div>
+            <div className="text-[11px] text-[#64748B]">Switch UI layout alongside RBAC role.</div>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {PRODUCT_TIER_LIST.map((tierId) => {
+              const active = productTier === tierId;
+              return (
+                <button
+                  key={tierId}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onSelectTier(tierId)}
+                  className={`h-8 rounded-lg px-3 text-[12px] font-medium transition-[background-color,border-color,color,box-shadow,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.97] cursor-pointer ${
+                    active
+                      ? 'bg-[#1B2436] text-white shadow-[0_1px_3px_rgba(15,23,42,0.2)]'
+                      : 'bg-white border border-[#D8E2EC] text-[#475569] hover:bg-[#EDF2F7] hover:border-[#BAC9D9] hover:text-[#0F172A]'
+                  }`}
+                >
+                  {PRODUCT_TIERS[tierId].name}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-[60vh] overflow-y-auto pr-1">
         {allUsers.map((user) => {
           const meta = ROLE_METADATA[user.role];
@@ -40,14 +74,15 @@ export function RoleSwitcherModal({
           return (
             <button
               key={user.userId}
+              type="button"
               onClick={() => {
                 onSelectUser(user);
                 onClose();
               }}
-              className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer relative flex flex-col justify-between ${
+              className={`p-3.5 rounded-xl border text-left transition-[background-color,border-color,box-shadow,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-[1px] active:translate-y-0 active:scale-[0.99] cursor-pointer relative flex flex-col justify-between ${
                 isSelected
-                  ? 'border-[#E03616] bg-[#E03616]/5 shadow-sm ring-1 ring-[#E03616]/40'
-                  : 'border-[#D8E2EC] bg-[#F8FAFC] hover:bg-[#E8EEF5] hover:border-[#CAD6E2]'
+                  ? 'border-[#E03616] bg-[#E03616]/[0.04] shadow-[0_4px_12px_-4px_rgba(224,54,22,0.18)] ring-1 ring-[#E03616]/30'
+                  : 'border-[#E6ECF2] bg-[#F8FAFC] hover:bg-white hover:border-[#BAC9D9] hover:shadow-[0_6px_16px_-6px_rgba(15,23,42,0.08)]'
               }`}
             >
               <div>

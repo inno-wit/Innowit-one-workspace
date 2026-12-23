@@ -279,7 +279,8 @@ export function GoodsReceiptModal({
             <span className="text-[11px] text-[#54657E]">Supports Partial Deliveries</span>
           </div>
 
-          <table className="w-full text-left text-xs">
+          <div className="overflow-x-auto">
+          <table className="w-full min-w-[480px] text-left text-xs">
             <thead className="bg-[#F8FAFC] text-[11px] font-semibold text-[#54657E] border-b border-[#D8E2EC]">
               <tr>
                 <th className="py-2.5 px-3">Item / SKU</th>
@@ -327,6 +328,7 @@ export function GoodsReceiptModal({
               })}
             </tbody>
           </table>
+          </div>
         </div>
 
         {/* 3-Way Matching AP Bill Option */}

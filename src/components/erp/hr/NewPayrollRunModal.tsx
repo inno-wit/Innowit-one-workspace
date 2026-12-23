@@ -155,8 +155,8 @@ export function NewPayrollRunModal({
         </div>
 
         {/* Employee List Preview */}
-        <div className="rounded-xl border border-[#D8E2EC] bg-white overflow-hidden max-h-48 overflow-y-auto">
-          <table className="w-full text-left text-xs">
+        <div className="rounded-xl border border-[#D8E2EC] bg-white overflow-auto max-h-48">
+          <table className="w-full min-w-[480px] text-left text-xs">
             <thead className="bg-[#F8FAFC] text-[10px] font-bold text-[#54657E] uppercase border-b border-[#D8E2EC] sticky top-0">
               <tr>
                 <th className="py-2 px-3">Employee</th>

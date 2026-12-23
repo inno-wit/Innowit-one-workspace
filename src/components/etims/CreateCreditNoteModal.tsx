@@ -295,7 +295,8 @@ export function CreateCreditNoteModal({
             <span className="text-[11px] text-[#54657E]">Values cannot exceed original invoice</span>
           </div>
 
-          <table className="w-full text-left text-xs">
+          <div className="overflow-x-auto">
+          <table className="w-full min-w-[520px] text-left text-xs">
             <thead className="bg-[#F8FAFC] text-[11px] font-semibold text-[#54657E] border-b border-[#D8E2EC]">
               <tr>
                 <th className="py-2.5 px-3">Item Description</th>
@@ -343,6 +344,7 @@ export function CreateCreditNoteModal({
               })}
             </tbody>
           </table>
+          </div>
         </div>
 
         {/* Physical Stock Return Checkbox */}
@@ -376,16 +378,16 @@ export function CreateCreditNoteModal({
         </div>
 
         {/* Totals Summary */}
-        <div className="p-3.5 rounded-xl border border-[#D8E2EC] bg-[#F8FAFC] flex flex-col items-end space-y-1 text-xs font-mono">
-          <div className="flex justify-between w-64 text-[#54657E]">
+        <div className="p-3.5 rounded-xl border border-[#D8E2EC] bg-[#F8FAFC] flex flex-col items-stretch sm:items-end space-y-1 text-xs font-mono">
+          <div className="flex justify-between w-full sm:w-64 text-[#54657E]">
             <span>Net Taxable Credit:</span>
             <span className="tabular-nums font-semibold">{formatKES(returnSubtotal)}</span>
           </div>
-          <div className="flex justify-between w-64 text-[#54657E]">
+          <div className="flex justify-between w-full sm:w-64 text-[#54657E]">
             <span>16% VAT Offset:</span>
             <span className="tabular-nums font-semibold">{formatKES(returnTax)}</span>
           </div>
-          <div className="flex justify-between w-64 text-sm font-bold text-[#0F172A] pt-1 border-t border-[#D8E2EC]">
+          <div className="flex justify-between w-full sm:w-64 text-sm font-bold text-[#0F172A] pt-1 border-t border-[#D8E2EC]">
             <span>Total Credit Value:</span>
             <span className="tabular-nums text-[#E03616]">{formatKES(returnTotal)}</span>
           </div>

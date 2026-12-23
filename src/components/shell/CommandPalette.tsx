@@ -177,6 +177,80 @@ export function CommandPalette({
         },
       },
 
+      // Product Tier Dashboards & Tools
+      {
+        id: 'nav_starter_dashboard',
+        label: 'Starter Dashboard (Small Retail)',
+        sublabel: '/starter/dashboard · Daily sales, stock value & retail expenses',
+        category: 'NAVIGATION',
+        icon: BarChart3,
+        keywords: 'starter dashboard small retail shop overview daily sales',
+        action: () => {
+          onClose();
+          onNavigate('/starter/dashboard');
+        },
+      },
+      {
+        id: 'nav_starter_pos',
+        label: 'POS Checkout (Starter Retail)',
+        sublabel: '/starter/pos · Fast basket checkout & local receipt',
+        category: 'ACTIONS',
+        icon: ShoppingCart,
+        keywords: 'pos checkout point of sale retail basket receipt cash mpesa',
+        action: () => {
+          onClose();
+          onNavigate('/starter/pos');
+        },
+      },
+      {
+        id: 'nav_growth_dashboard',
+        label: 'Growth Dashboard (SME & Online)',
+        sublabel: '/growth/dashboard · Revenue trend, orders by channel & leads',
+        category: 'NAVIGATION',
+        icon: TrendingUp,
+        keywords: 'growth dashboard sme online store traffic leads conversion',
+        action: () => {
+          onClose();
+          onNavigate('/growth/dashboard');
+        },
+      },
+      {
+        id: 'nav_growth_orders',
+        label: 'e-Commerce Orders Queue',
+        sublabel: '/growth/orders · Online vs in-store fulfillment tracking',
+        category: 'NAVIGATION',
+        icon: ShoppingCart,
+        keywords: 'ecommerce orders online store dispatch fulfillment',
+        action: () => {
+          onClose();
+          onNavigate('/growth/orders');
+        },
+      },
+      {
+        id: 'nav_growth_assistant',
+        label: 'Business Assistant (Local Mode)',
+        sublabel: '/growth/assistant · Query stock, sales, orders & top clients',
+        category: 'ACTIONS',
+        icon: Sparkles,
+        keywords: 'business assistant chat query analytics local insights',
+        action: () => {
+          onClose();
+          onNavigate('/growth/assistant');
+        },
+      },
+      {
+        id: 'nav_enterprise_dashboard',
+        label: 'Enterprise Executive Dashboard',
+        sublabel: '/enterprise/dashboard · Consolidated P&L, payroll & compliance',
+        category: 'NAVIGATION',
+        icon: TrendingUp,
+        keywords: 'enterprise dashboard executive gross revenue profit vat due',
+        action: () => {
+          onClose();
+          onNavigate('/enterprise/dashboard');
+        },
+      },
+
       // Navigation Routes
       {
         id: 'nav_exec_bi',
@@ -498,8 +572,18 @@ export function CommandPalette({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center pt-16 sm:pt-20 bg-[#0F172A]/70 backdrop-blur-xs animate-in fade-in duration-100 p-3 sm:p-0">
-      <div className="w-full max-w-2xl rounded-xl border border-[#2D3A52] bg-[#1B2436] shadow-2xl overflow-hidden text-slate-200 flex flex-col max-h-[85vh]">
+    <div
+      className="fixed inset-0 z-50 flex items-start justify-center pt-10 sm:pt-20 bg-[#0F172A]/65 backdrop-blur-[2.5px] p-2 sm:p-4 animate-backdrop-in"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Global workspace search and command palette"
+        className="w-full max-w-2xl rounded-2xl border border-[#2D3A52] bg-[#141D2E] shadow-[0_28px_64px_-12px_rgba(0,0,0,0.55)] overflow-hidden text-slate-200 flex flex-col max-h-[85dvh] animate-modal-in"
+      >
         {/* Top Search Input Bar */}
         <div className="flex items-center border-b border-[#2D3A52] px-4 py-3 bg-[#141B29] shrink-0">
           <Search size={18} className="text-[#E03616] mr-3 shrink-0" />
@@ -567,10 +651,10 @@ export function CommandPalette({
                   key={item.id}
                   onClick={item.action}
                   onMouseEnter={() => setSelectedIndex(idx)}
-                  className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left transition-colors cursor-pointer group ${
+                  className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left transition-[background-color,color,transform] duration-150 cursor-pointer active:scale-[0.99] group ${
                     isSelected
-                      ? 'bg-[#27334D] text-white border-l-2 border-[#E03616]'
-                      : 'hover:bg-[#243048]/70 text-slate-300'
+                      ? 'bg-white/[0.1] text-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.08)]'
+                      : 'hover:bg-white/[0.05] text-slate-300'
                   }`}
                 >
                   <div className="flex items-center space-x-3 min-w-0 pr-2">

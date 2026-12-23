@@ -1,23 +1,21 @@
 import React, { useState } from 'react';
 import {
-  CreditCard,
   Plus,
   Search,
-  Filter,
-  DollarSign,
-  Calendar,
-  CheckCircle2,
-  Clock,
   ShieldCheck,
   Download,
-  Eye,
   AlertTriangle,
   QrCode,
-  ArrowRight,
+  CheckCircle2,
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
+import { PageHeader } from '@/components/ui/PageHeader';
+import { KpiCard } from '@/components/ui/KpiCard';
+import { Surface, SurfaceHeader } from '@/components/ui/Surface';
+import { SectionTabs } from '@/components/ui/SectionTabs';
+import { DonutChart } from '@/components/ui/Charts';
 import {
   InvoiceRecord,
   CustomerRecord,
@@ -25,7 +23,7 @@ import {
   PaymentRecord,
   UserRole,
 } from '@/types';
-import { formatKES, formatDate } from '@/lib/utils';
+import { formatKES } from '@/lib/utils';
 import { CreateInvoiceModal } from '@/components/accounting/CreateInvoiceModal';
 import { RecordPaymentModal } from '@/components/accounting/RecordPaymentModal';
 
@@ -49,7 +47,6 @@ export function InvoicesView({
   products,
   onCreateInvoice,
   onRecordPayment,
-  userRole,
   userFullName,
 }: InvoicesViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
@@ -57,25 +54,23 @@ export function InvoicesView({
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [paymentInvoice, setPaymentInvoice] = useState<InvoiceRecord | null>(null);
   const [viewInvoice, setViewInvoice] = useState<InvoiceRecord | null>(null);
+  const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
 
   const todayStr = new Date().toISOString().slice(0, 10);
 
-  // Filter invoices
   const filteredInvoices = invoices.filter((inv) => {
     const matchesSearch =
       inv.invoiceNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
       inv.customerName.toLowerCase().includes(searchQuery.toLowerCase()) ||
       inv.customerPin.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (inv.kraControlNumber && inv.kraControlNumber.toLowerCase().includes(searchQuery.toLowerCase()));
-
+      (inv.kraControlNumber &&
+        inv.kraControlNumber.toLowerCase().includes(searchQuery.toLowerCase()));
     const isOverdue = inv.status !== 'PAID' && inv.dueDate < todayStr;
-
     if (statusFilter === 'OVERDUE') return matchesSearch && isOverdue;
     if (statusFilter !== 'ALL') return matchesSearch && inv.status === statusFilter;
     return matchesSearch;
   });
 
-  // KPI calculations
   const totalReceivables = invoices.reduce((sum, inv) => sum + inv.balanceDue, 0);
   const totalInvoiced = invoices.reduce((sum, inv) => sum + inv.totalAmount, 0);
   const totalCollected = invoices.reduce((sum, inv) => sum + inv.paidAmount, 0);
@@ -83,7 +78,6 @@ export function InvoicesView({
     .filter((inv) => inv.status !== 'PAID' && inv.dueDate < todayStr)
     .reduce((sum, inv) => sum + inv.balanceDue, 0);
 
-  // Aging Schedule calculation
   const agingCurrent = invoices
     .filter((inv) => inv.status !== 'PAID' && inv.dueDate >= todayStr)
     .reduce((sum, inv) => sum + inv.balanceDue, 0);
@@ -122,23 +116,22 @@ export function InvoicesView({
     const isOverdue = inv.status !== 'PAID' && inv.dueDate < todayStr;
     if (isOverdue) {
       return (
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-800 font-mono">
-          <AlertTriangle size={10} /> Overdue
-        </span>
+        <Badge variant="danger" className="gap-1">
+          <AlertTriangle size={11} /> Overdue
+        </Badge>
       );
     }
-
     switch (inv.status) {
       case 'PAID':
-        return <Badge variant="success">Paid in Full</Badge>;
+        return <Badge variant="success">Paid</Badge>;
       case 'KRA_ACCEPTED':
         return (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 font-mono">
-            <ShieldCheck size={10} /> KRA Accepted
-          </span>
+          <Badge variant="teal" className="gap-1">
+            <ShieldCheck size={11} /> KRA Accepted
+          </Badge>
         );
       case 'POSTED':
-        return <Badge variant="slateBlue">Posted to GL</Badge>;
+        return <Badge variant="slateBlue">Posted</Badge>;
       default:
         return <Badge variant="neutral">Draft</Badge>;
     }
@@ -146,255 +139,186 @@ export function InvoicesView({
 
   return (
     <div className="space-y-6">
-      {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-[#D8E2EC] pb-5">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-xl font-bold tracking-tight text-[#0F172A] flex items-center gap-2.5">
-              <CreditCard className="text-[#E03616]" size={22} />
-              Accounts Receivable & Sales Invoicing
-            </h1>
-            <Badge variant="slateBlue">AR Ledger</Badge>
-          </div>
-          <p className="mt-1 text-xs text-[#54657E]">
-            Kenya eTIMS electronic tax invoices, customer debtor balances, payment receipts, and aging schedule.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2.5">
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() => setIsCreateModalOpen(true)}
-            className="flex items-center gap-1.5 text-xs font-semibold"
-          >
-            <Plus size={14} /> Create Sales Invoice
+      <PageHeader
+        kicker="Accounting & Finance"
+        meta={`${invoices.length} invoices`}
+        title="Sales Invoices & Receivables"
+        description="Kenya eTIMS electronic tax invoices, customer debtor balances, payment receipts, and aging schedule."
+        actions={
+          <Button variant="primary" size="sm" onClick={() => setIsCreateModalOpen(true)}>
+            <Plus size={14} />
+            <span>Create Invoice</span>
           </Button>
-        </div>
-      </div>
+        }
+      />
 
-      {/* KPI Cards Strip */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <div className="rounded-xl border border-[#D8E2EC] bg-white p-3.5 shadow-xs">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-[#54657E]">
-            Outstanding Receivables
-          </span>
-          <div className="mt-1 text-base font-bold text-[#E03616] font-mono tabular-nums">
-            {formatKES(totalReceivables)}
-          </div>
-          <span className="text-[10px] text-[#64748B]">Active debtor ledger balance</span>
-        </div>
-
-        <div className="rounded-xl border border-[#D8E2EC] bg-white p-3.5 shadow-xs">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-[#54657E]">
-            Overdue Balance
-          </span>
-          <div className="mt-1 text-base font-bold text-red-600 font-mono tabular-nums">
-            {formatKES(overdueReceivables)}
-          </div>
-          <span className="text-[10px] text-[#64748B]">Past agreed credit terms</span>
-        </div>
-
-        <div className="rounded-xl border border-[#D8E2EC] bg-white p-3.5 shadow-xs">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-[#54657E]">
-            Collected Settlements
-          </span>
-          <div className="mt-1 text-base font-bold text-emerald-700 font-mono tabular-nums">
-            {formatKES(totalCollected)}
-          </div>
-          <span className="text-[10px] text-[#64748B]">Settled into Bank / Cash</span>
-        </div>
-
-        <div className="rounded-xl border border-[#D8E2EC] bg-white p-3.5 shadow-xs">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-[#54657E]">
-            Total Invoiced YTD
-          </span>
-          <div className="mt-1 text-base font-bold text-[#0F172A] font-mono tabular-nums">
-            {formatKES(totalInvoiced)}
-          </div>
-          <span className="text-[10px] text-[#64748B]">Inclusive of 16% Output Tax</span>
-        </div>
-      </div>
-
-      {/* AR Aging Schedule Bar */}
-      <div className="rounded-xl border border-[#D8E2EC] bg-white p-4 shadow-xs space-y-3">
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="text-xs font-bold uppercase tracking-wider text-[#1B2436]">
-              Accounts Receivable Aging Schedule
-            </h3>
-            <p className="text-[11px] text-[#54657E]">Debtor exposure categorized by payment due aging buckets</p>
-          </div>
-          <span className="font-mono text-xs font-bold text-[#0F172A]">
-            Total Due: {formatKES(totalReceivables)}
-          </span>
-        </div>
-
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
-          <div className="p-3 rounded-lg bg-[#F8FAFC] border border-[#D8E2EC]">
-            <span className="text-[10px] font-bold text-[#54657E] uppercase block">
-              Current (0 - 30 Days)
-            </span>
-            <span className="font-mono font-bold text-[#0F172A] text-sm tabular-nums">
-              {formatKES(agingCurrent)}
-            </span>
-          </div>
-
-          <div className="p-3 rounded-lg bg-[#F8FAFC] border border-[#D8E2EC]">
-            <span className="text-[10px] font-bold text-[#54657E] uppercase block">
-              31 - 60 Days Overdue
-            </span>
-            <span className="font-mono font-bold text-[#1B2436] text-sm tabular-nums">
-              {formatKES(aging30to60)}
-            </span>
-          </div>
-
-          <div className="p-3 rounded-lg bg-orange-50/60 border border-orange-200">
-            <span className="text-[10px] font-bold text-orange-800 uppercase block">
-              61 - 90 Days Overdue
-            </span>
-            <span className="font-mono font-bold text-orange-900 text-sm tabular-nums">
-              {formatKES(aging60to90)}
-            </span>
-          </div>
-
-          <div className="p-3 rounded-lg bg-red-50/60 border border-red-200">
-            <span className="text-[10px] font-bold text-red-800 uppercase block">
-              90+ Days Overdue
-            </span>
-            <span className="font-mono font-bold text-red-900 text-sm tabular-nums">
-              {formatKES(aging90Plus)}
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {/* Filter and Search Bar */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white p-3 rounded-xl border border-[#D8E2EC] shadow-xs">
-        <div className="relative flex-1 max-w-md">
-          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#64748B]" />
-          <input
-            type="text"
-            placeholder="Search invoice number, customer, KRA PIN, or control code..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full rounded-lg border border-[#D8E2EC] bg-[#F8FAFC] pl-9 pr-3 py-1.5 text-xs text-[#0F172A] placeholder-[#64748B] focus:border-[#E03616] focus:outline-none"
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
+        <div className="xl:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <KpiCard
+            emphasis="slate"
+            label="Outstanding receivables"
+            value={formatKES(totalReceivables)}
+            context="Active debtor ledger balance"
+          />
+          <KpiCard
+            label="Overdue balance"
+            value={formatKES(overdueReceivables)}
+            delta={overdueReceivables > 0 ? 'Past credit terms' : 'All current'}
+            deltaTone={overdueReceivables > 0 ? 'negative' : 'positive'}
+          />
+          <KpiCard
+            label="Collected settlements"
+            value={formatKES(totalCollected)}
+            delta="Settled to bank / cash"
+            deltaTone="positive"
+          />
+          <KpiCard
+            label="Total invoiced YTD"
+            value={formatKES(totalInvoiced)}
+            context="Inclusive of 16% output VAT"
           />
         </div>
 
-        {/* Status Segments */}
-        <div className="flex items-center gap-1 overflow-x-auto pb-1 sm:pb-0">
-          {(['ALL', 'POSTED', 'KRA_ACCEPTED', 'PAID', 'OVERDUE'] as const).map((st) => (
-            <button
-              key={st}
-              onClick={() => setStatusFilter(st)}
-              className={`px-3 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                statusFilter === st
-                  ? 'bg-[#1B2436] text-white shadow-xs'
-                  : 'text-[#54657E] hover:text-[#0F172A] hover:bg-[#E8EEF5]'
-              }`}
-            >
-              {st.replace('_', ' ')}
-            </button>
-          ))}
-        </div>
+        <Surface className="xl:col-span-5 flex flex-col">
+          <SurfaceHeader
+            title="Receivables aging"
+            description={`Total due: ${formatKES(totalReceivables)}`}
+          />
+          <div className="p-5 flex-1 flex items-center">
+            <DonutChart
+              className="w-full"
+              size={136}
+              centerLabel="Invoices"
+              centerValue={String(invoices.filter((i) => i.status !== 'PAID').length)}
+              valueFormatter={(v) => formatKES(v)}
+              segments={[
+                { label: 'Current (0–30d)', value: agingCurrent, color: '#0F766E' },
+                { label: '31–60d overdue', value: aging30to60, color: '#1B2436' },
+                { label: '61–90d overdue', value: aging60to90, color: '#D97706' },
+                { label: '90+ days overdue', value: aging90Plus, color: '#E03616' },
+              ]}
+            />
+          </div>
+        </Surface>
       </div>
 
-      {/* Invoices Data Grid */}
-      <div className="rounded-xl border border-[#D8E2EC] bg-white overflow-hidden shadow-xs">
+      <Surface>
+        <div className="px-5 py-4 border-b border-[#EEF2F6] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="relative flex-1 max-w-md">
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#8393A7]" />
+            <input
+              type="text"
+              placeholder="Search invoice #, customer, KRA PIN, or control code..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full h-9 rounded-lg border border-[#E6ECF2] bg-[#F8FAFC] pl-9 pr-3 text-[12.5px] text-[#0F172A] placeholder-[#8393A7] focus:border-[#1B2436] focus:bg-white focus:outline-none"
+            />
+          </div>
+
+          <SectionTabs
+            variant="segmented"
+            activeId={statusFilter}
+            onChange={setStatusFilter}
+            items={[
+              { id: 'ALL', label: 'All' },
+              { id: 'POSTED', label: 'Posted' },
+              { id: 'KRA_ACCEPTED', label: 'KRA Accepted' },
+              { id: 'PAID', label: 'Paid' },
+              { id: 'OVERDUE', label: 'Overdue' },
+            ]}
+          />
+        </div>
+
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-[#1B2436] text-white select-none">
+          <table className="enterprise-table">
+            <thead>
               <tr>
-                <th className="px-4 py-3 font-semibold">Invoice #</th>
-                <th className="px-4 py-3 font-semibold">Customer Account</th>
-                <th className="px-4 py-3 font-semibold">KRA PIN</th>
-                <th className="px-4 py-3 font-semibold">Due Date</th>
-                <th className="px-4 py-3 font-semibold text-right">Invoice Total</th>
-                <th className="px-4 py-3 font-semibold text-right">Balance Due</th>
-                <th className="px-4 py-3 font-semibold text-center">eTIMS Control</th>
-                <th className="px-4 py-3 font-semibold text-center">Status</th>
-                <th className="px-4 py-3 font-semibold text-right">Actions</th>
+                <th>Invoice #</th>
+                <th>Customer</th>
+                <th>KRA PIN</th>
+                <th>Due date</th>
+                <th className="text-right">Total</th>
+                <th className="text-right">Balance due</th>
+                <th className="text-center">eTIMS control</th>
+                <th className="text-center">Status</th>
+                <th className="text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#D8E2EC] text-[#0F172A]">
+            <tbody>
               {filteredInvoices.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-12 text-center text-xs text-[#64748B]">
-                    No invoices found matching &quot;{searchQuery}&quot;
+                  <td colSpan={9} className="py-12 text-center text-[#64748B]">
+                    No invoices match &ldquo;{searchQuery}&rdquo;
                   </td>
                 </tr>
               ) : (
                 filteredInvoices.map((inv) => (
                   <tr
                     key={inv.id}
-                    className="hover:bg-[#F8FAFC] transition-colors group cursor-pointer"
-                    onClick={() => setViewInvoice(inv)}
+                    className="group cursor-pointer"
+                    onClick={() => {
+                      setDownloadNotice(null);
+                      setViewInvoice(inv);
+                    }}
                   >
-                    <td className="px-4 py-3 font-mono font-bold text-[#0F172A] group-hover:text-[#E03616] transition-colors">
+                    <td className="font-mono font-semibold text-[#0F172A] group-hover:text-[#E03616] transition-colors whitespace-nowrap">
                       {inv.invoiceNumber}
                     </td>
-
-                    <td className="px-4 py-3">
+                    <td>
                       <div className="font-semibold text-[#0F172A]">{inv.customerName}</div>
-                      <div className="text-[10px] text-[#64748B] font-mono">Terms: Net {inv.paymentTermsDays}d</div>
+                      <div className="text-[11.5px] text-[#8393A7]">
+                        Net {inv.paymentTermsDays} days
+                      </div>
                     </td>
-
-                    <td className="px-4 py-3 font-mono font-semibold text-[#54657E]">
-                      {inv.customerPin}
-                    </td>
-
-                    <td className="px-4 py-3 font-mono text-[11px] text-[#54657E]">
+                    <td className="font-mono text-[12px] text-[#475569]">{inv.customerPin}</td>
+                    <td className="font-mono text-[12px] text-[#475569] whitespace-nowrap">
                       {inv.dueDate}
                     </td>
-
-                    <td className="px-4 py-3 text-right font-mono font-bold text-[#0F172A] tabular-nums">
+                    <td className="text-right tabular-nums font-semibold text-[#0F172A] whitespace-nowrap">
                       {formatKES(inv.totalAmount)}
                     </td>
-
-                    <td className="px-4 py-3 text-right font-mono font-bold tabular-nums">
-                      <span className={inv.balanceDue > 0 ? 'text-[#E03616]' : 'text-emerald-700'}>
-                        {formatKES(inv.balanceDue)}
-                      </span>
+                    <td
+                      className={`text-right tabular-nums font-semibold whitespace-nowrap ${
+                        inv.balanceDue > 0 ? 'text-[#C42B0F]' : 'text-emerald-700'
+                      }`}
+                    >
+                      {formatKES(inv.balanceDue)}
                     </td>
-
-                    <td className="px-4 py-3 text-center">
+                    <td className="text-center">
                       {inv.kraControlNumber ? (
-                        <span className="font-mono text-[10px] font-bold text-[#1B2436] bg-[#E8EEF5] px-2 py-0.5 rounded border border-[#D8E2EC]">
-                          {inv.kraControlNumber.slice(0, 11)}...
+                        <span className="font-mono text-[11px] text-[#334155]">
+                          {inv.kraControlNumber.slice(0, 11)}…
                         </span>
                       ) : (
-                        <span className="text-[10px] text-slate-400">Queue Pending</span>
+                        <span className="text-[11.5px] text-[#8393A7]">Pending</span>
                       )}
                     </td>
-
-                    <td className="px-4 py-3 text-center">
-                      {getStatusBadge(inv)}
-                    </td>
-
+                    <td className="text-center">{getStatusBadge(inv)}</td>
                     <td
-                      className="px-4 py-3 text-right space-x-1"
+                      className="text-right whitespace-nowrap"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <button
-                        type="button"
-                        onClick={() => setViewInvoice(inv)}
-                        className="px-2 py-1 rounded text-xs bg-[#E8EEF5] text-[#1B2436] hover:bg-[#D8E2EC] transition-colors font-medium cursor-pointer"
-                        title="View Tax Invoice"
-                      >
-                        View
-                      </button>
-
-                      {inv.balanceDue > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setPaymentInvoice(inv)}
-                          className="px-2 py-1 rounded text-xs bg-[#E03616] text-white hover:bg-[#C72E14] transition-colors font-medium cursor-pointer shadow-xs"
-                          title="Record Payment"
+                      <div className="inline-flex items-center gap-1.5">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            setDownloadNotice(null);
+                            setViewInvoice(inv);
+                          }}
                         >
-                          Receive
-                        </button>
-                      )}
+                          View
+                        </Button>
+                        {inv.balanceDue > 0 && (
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            onClick={() => setPaymentInvoice(inv)}
+                          >
+                            Receive
+                          </Button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -402,9 +326,8 @@ export function InvoicesView({
             </tbody>
           </table>
         </div>
-      </div>
+      </Surface>
 
-      {/* Create Invoice Modal */}
       <CreateInvoiceModal
         isOpen={isCreateModalOpen}
         onClose={() => setIsCreateModalOpen(false)}
@@ -414,7 +337,6 @@ export function InvoicesView({
         invoiceCount={invoices.length}
       />
 
-      {/* Record Payment Modal */}
       <RecordPaymentModal
         isOpen={!!paymentInvoice}
         onClose={() => setPaymentInvoice(null)}
@@ -423,107 +345,143 @@ export function InvoicesView({
         currentUserFullName={userFullName}
       />
 
-      {/* View Detailed Tax Invoice Modal */}
       {viewInvoice && (
         <Modal
           isOpen={!!viewInvoice}
-          onClose={() => setViewInvoice(null)}
+          onClose={() => {
+            setDownloadNotice(null);
+            setViewInvoice(null);
+          }}
           title={`Fiscal Tax Invoice: ${viewInvoice.invoiceNumber}`}
           description={`Issued to ${viewInvoice.customerName} on ${viewInvoice.issueDate}`}
           maxWidth="2xl"
         >
-          <div className="space-y-4 p-2 bg-white">
-            {/* Header Strip with KRA Status */}
-            <div className="flex items-center justify-between border-b border-[#D8E2EC] pb-3 text-xs">
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EEF2F6] pb-3.5 text-[12.5px]">
               <div>
-                <span className="text-[#64748B] block text-[10px] uppercase font-semibold">Customer Tax PIN:</span>
-                <span className="font-mono font-bold text-[#E03616]">{viewInvoice.customerPin}</span>
+                <div className="text-[11px] text-[#8393A7]">Customer tax PIN</div>
+                <div className="font-mono font-semibold text-[#0F172A] mt-0.5">
+                  {viewInvoice.customerPin}
+                </div>
               </div>
-              <div className="text-right">
-                <span className="text-[#64748B] block text-[10px] uppercase font-semibold">Due Date:</span>
-                <span className="font-mono font-bold text-[#0F172A]">{viewInvoice.dueDate}</span>
+              <div className="sm:text-right">
+                <div className="text-[11px] text-[#8393A7]">Due date</div>
+                <div className="font-mono font-semibold text-[#0F172A] mt-0.5">
+                  {viewInvoice.dueDate}
+                </div>
               </div>
             </div>
 
-            {/* Line items table */}
-            <div className="border border-[#D8E2EC] rounded-xl overflow-hidden text-xs">
-              <table className="w-full text-left">
-                <thead className="bg-[#E8EEF5] text-[11px] font-bold text-[#334155] uppercase">
+            <div className="border border-[#EEF2F6] rounded-xl overflow-x-auto">
+              <table className="enterprise-table min-w-[460px]">
+                <thead>
                   <tr>
-                    <th className="py-2.5 px-3">Description</th>
-                    <th className="py-2.5 px-3 text-center">Qty</th>
-                    <th className="py-2.5 px-3 text-right">Unit Price</th>
-                    <th className="py-2.5 px-3 text-right">Tax (16%)</th>
-                    <th className="py-2.5 px-3 text-right">Line Total</th>
+                    <th>Description</th>
+                    <th className="text-center">Qty</th>
+                    <th className="text-right">Unit price</th>
+                    <th className="text-right">VAT (16%)</th>
+                    <th className="text-right">Line total</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#D8E2EC]">
+                <tbody>
                   {viewInvoice.items.map((it) => (
                     <tr key={it.id}>
-                      <td className="py-2 px-3">
-                        <div className="font-bold text-[#0F172A]">{it.productName}</div>
-                        <div className="text-[11px] text-[#54657E]">{it.description}</div>
+                      <td>
+                        <div className="font-semibold text-[#0F172A]">{it.productName}</div>
+                        <div className="text-[11.5px] text-[#8393A7]">{it.description}</div>
                       </td>
-                      <td className="py-2 px-3 text-center font-mono">{it.quantity}</td>
-                      <td className="py-2 px-3 text-right font-mono tabular-nums">{formatKES(it.unitPrice)}</td>
-                      <td className="py-2 px-3 text-right font-mono tabular-nums text-[#54657E]">{formatKES(it.taxAmount)}</td>
-                      <td className="py-2 px-3 text-right font-mono font-bold tabular-nums text-[#0F172A]">{formatKES(it.lineTotal)}</td>
+                      <td className="text-center tabular-nums">{it.quantity}</td>
+                      <td className="text-right tabular-nums whitespace-nowrap">
+                        {formatKES(it.unitPrice)}
+                      </td>
+                      <td className="text-right tabular-nums text-[#64748B] whitespace-nowrap">
+                        {formatKES(it.taxAmount)}
+                      </td>
+                      <td className="text-right tabular-nums font-semibold text-[#0F172A] whitespace-nowrap">
+                        {formatKES(it.lineTotal)}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
-                <tfoot className="bg-[#F8FAFC] border-t border-[#D8E2EC] font-mono text-xs">
+                <tfoot className="bg-[#F8FAFC] border-t border-[#E6ECF2] text-[12.5px]">
                   <tr>
-                    <td colSpan={4} className="py-2 px-3 text-right font-semibold text-[#54657E]">Subtotal Excl. Tax:</td>
-                    <td className="py-2 px-3 text-right font-bold tabular-nums text-[#0F172A]">{formatKES(viewInvoice.subtotal)}</td>
+                    <td colSpan={4} className="px-4 py-2 text-right text-[#64748B]">
+                      Subtotal excl. tax
+                    </td>
+                    <td className="px-4 py-2 text-right font-semibold tabular-nums">
+                      {formatKES(viewInvoice.subtotal)}
+                    </td>
                   </tr>
                   <tr>
-                    <td colSpan={4} className="py-1 px-3 text-right font-semibold text-[#54657E]">Output VAT 16%:</td>
-                    <td className="py-1 px-3 text-right font-bold tabular-nums text-[#0F172A]">{formatKES(viewInvoice.taxAmount)}</td>
+                    <td colSpan={4} className="px-4 py-2 text-right text-[#64748B]">
+                      Output VAT 16%
+                    </td>
+                    <td className="px-4 py-2 text-right font-semibold tabular-nums">
+                      {formatKES(viewInvoice.taxAmount)}
+                    </td>
                   </tr>
-                  <tr className="border-t border-[#D8E2EC] font-bold text-sm text-[#0F172A]">
-                    <td colSpan={4} className="py-2 px-3 text-right uppercase text-[#E03616]">Total Amount Due:</td>
-                    <td className="py-2 px-3 text-right text-[#E03616] tabular-nums">{formatKES(viewInvoice.totalAmount)}</td>
+                  <tr className="border-t border-[#E6ECF2] font-bold text-[13.5px]">
+                    <td colSpan={4} className="px-4 py-2.5 text-right text-[#0F172A]">
+                      Total amount due
+                    </td>
+                    <td className="px-4 py-2.5 text-right text-[#E03616] tabular-nums">
+                      {formatKES(viewInvoice.totalAmount)}
+                    </td>
                   </tr>
                 </tfoot>
               </table>
             </div>
 
-            {/* KRA eTIMS Fiscal Stamp */}
             {viewInvoice.kraControlNumber && (
-              <div className="p-3.5 rounded-xl border border-[#D8E2EC] bg-[#F8FAFC] flex items-center justify-between">
-                <div className="space-y-1">
-                  <div className="text-xs font-bold text-[#0F172A] flex items-center gap-1.5 font-mono">
-                    <ShieldCheck size={14} className="text-emerald-700" />
-                    <span>KRA eTIMS Validated Fiscal Receipt</span>
+              <div className="p-4 rounded-xl border border-[#E6ECF2] bg-[#F8FAFC] flex items-center justify-between gap-4">
+                <div className="space-y-1 min-w-0">
+                  <div className="text-[12.5px] font-semibold text-[#0F172A] inline-flex items-center gap-1.5">
+                    <ShieldCheck size={15} className="text-emerald-700" />
+                    KRA eTIMS validated fiscal receipt
                   </div>
-                  <div className="text-[11px] font-mono text-[#54657E]">
-                    Control Number: <strong className="text-[#0F172A]">{viewInvoice.kraControlNumber}</strong>
+                  <div className="text-[12px] font-mono text-[#475569] break-all">
+                    Control no: <strong className="text-[#0F172A]">{viewInvoice.kraControlNumber}</strong>
                   </div>
-                  <div className="text-[10px] text-[#64748B]">
-                    Cryptographic hash validated against Kenya Revenue Authority OSCU protocol.
+                  <div className="text-[11px] text-[#8393A7]">
+                    Cryptographic hash validated against OSCU sandbox specification.
                   </div>
                 </div>
-
-                <div className="p-2 bg-white rounded-lg border border-[#D8E2EC] text-center shrink-0">
+                <div className="p-2 bg-white rounded-lg border border-[#E6ECF2] text-center shrink-0">
                   <QrCode size={36} className="text-[#1B2436] mx-auto" />
-                  <span className="text-[8px] font-mono text-slate-500 block mt-0.5">KRA QR Valid</span>
+                  <span className="text-[9px] font-mono text-[#64748B] block mt-0.5">KRA QR</span>
                 </div>
               </div>
             )}
 
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#D8E2EC]">
-              <Button variant="outline" size="sm" onClick={() => setViewInvoice(null)}>
+            {downloadNotice && (
+              <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-[12px] text-emerald-800">
+                <CheckCircle2 size={14} className="shrink-0" />
+                <span>{downloadNotice}</span>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#EEF2F6]">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setDownloadNotice(null);
+                  setViewInvoice(null);
+                }}
+              >
                 Close
               </Button>
               <Button
                 variant="primary"
                 size="sm"
-                onClick={() => {
-                  alert(`Downloading official PDF for ${viewInvoice.invoiceNumber}...`);
-                }}
-                className="flex items-center gap-1.5"
+                onClick={() =>
+                  setDownloadNotice(
+                    `PDF export queued for ${viewInvoice.invoiceNumber} (client-side preview mode).`
+                  )
+                }
               >
-                <Download size={14} /> Download PDF Invoice
+                <Download size={14} />
+                <span>Download PDF</span>
               </Button>
             </div>
           </div>

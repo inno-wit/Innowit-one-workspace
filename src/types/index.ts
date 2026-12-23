@@ -1,3 +1,5 @@
+export type ProductTier = 'STARTER' | 'GROWTH' | 'ENTERPRISE';
+
 export type UserRole =
   | 'SUPER_ADMIN'
   | 'ADMIN'

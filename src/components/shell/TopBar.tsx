@@ -11,9 +11,11 @@ import {
   RefreshCw,
   LogOut,
   Menu,
+  Layers,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/Badge';
-import { Branch, UserSessionPayload, SystemNotification } from '@/types';
+import { Branch, UserSessionPayload, SystemNotification, ProductTier } from '@/types';
+import { PRODUCT_TIERS, PRODUCT_TIER_LIST } from '@/modules/tier/config';
 import { ROLE_METADATA } from '@/modules/auth/rbac';
 
 interface TopBarProps {
@@ -25,6 +27,8 @@ interface TopBarProps {
   isSandbox: boolean;
   onToggleSandbox: () => void;
   currentUser: UserSessionPayload;
+  productTier: ProductTier;
+  onSelectTier: (tier: ProductTier) => void;
   notifications?: SystemNotification[];
   onNotificationClick?: (linkHref?: string) => void;
   onClearNotifications?: () => void;
@@ -43,6 +47,8 @@ export function TopBar({
   isSandbox,
   onToggleSandbox,
   currentUser,
+  productTier,
+  onSelectTier,
   notifications = [],
   onNotificationClick,
   onClearNotifications,
@@ -50,9 +56,11 @@ export function TopBar({
   onOpenMobileMenu,
 }: TopBarProps) {
   const [branchDropdownOpen, setBranchDropdownOpen] = useState(false);
+  const [tierDropdownOpen, setTierDropdownOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
 
   const branchRef = useDismissable<HTMLDivElement>(branchDropdownOpen, () => setBranchDropdownOpen(false));
+  const tierRef = useDismissable<HTMLDivElement>(tierDropdownOpen, () => setTierDropdownOpen(false));
   const notificationsRef = useDismissable<HTMLDivElement>(notificationsOpen, () => setNotificationsOpen(false));
 
   const unreadCount = notifications.filter((n) => !n.read).length;
@@ -127,6 +135,17 @@ export function TopBar({
 
       {/* Right: Compliance Indicator, Notifications & User Role Switcher */}
       <div className="flex items-center space-x-1.5 sm:space-x-3 shrink-0">
+        <div className="relative" ref={tierRef}>
+          <button type="button" onClick={() => setTierDropdownOpen(v => !v)} aria-haspopup="menu" aria-expanded={tierDropdownOpen} aria-label={`Product tier: ${PRODUCT_TIERS[productTier].name}`} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#2D3A52] bg-[#1B2436] px-2.5 text-[11.5px] font-semibold text-white shadow-sm transition-[background-color,border-color,box-shadow,transform] duration-150 ease-out hover:-translate-y-px hover:border-[#415374] hover:bg-[#243048] active:translate-y-0 active:scale-[0.98] cursor-pointer shrink-0">
+            <Layers size={13} className="text-[#F15A3B]" /><span>{PRODUCT_TIERS[productTier].name}</span><ChevronDown size={12} className={`text-slate-300 transition-transform duration-200 ${tierDropdownOpen?'rotate-180':''}`} />
+          </button>
+          {tierDropdownOpen && <div role="menu" className="absolute right-0 mt-2 w-[min(18rem,calc(100vw-1rem))] rounded-xl border border-[#D8E2EC] bg-white py-1.5 shadow-xl z-30">
+            <div className="border-b border-[#F1F5F9] px-3.5 py-2 text-[11px] text-[#64748B]">Switch product tier</div>
+            {PRODUCT_TIER_LIST.map(tierId => {const meta=PRODUCT_TIERS[tierId],active=productTier===tierId;return <button key={tierId} type="button" role="menuitem" aria-current={active?'true':undefined} onClick={()=>{onSelectTier(tierId);setTierDropdownOpen(false);}} className={`flex w-full items-start justify-between gap-2 px-3.5 py-2.5 text-left transition-colors duration-150 ${active?'bg-[#F8FAFC]':'hover:bg-[#F5F8FC]'}`}><span><span className="block text-[12.5px] font-semibold text-[#0F172A]">{meta.name} <span className="font-normal text-[#64748B]">· {meta.tagline}</span></span><span className="mt-0.5 block text-[11px] text-[#64748B]">{meta.audience}</span></span>{active&&<Check size={14} className="text-[#E03616]"/>}</button>;})}
+          </div>}
+        </div>
+        {productTier === 'ENTERPRISE' && (
+          <>
         {/* eTIMS Air-Gap Sandbox Button */}
         <button
           onClick={onToggleSandbox}
@@ -147,6 +166,9 @@ export function TopBar({
             </Badge>
           )}
         </button>
+
+          </>
+        )}
 
         {/* Notifications */}
         <div className="relative" ref={notificationsRef}>

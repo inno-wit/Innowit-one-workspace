@@ -43,6 +43,15 @@ import { WorkflowAutomationsView } from '@/components/views/WorkflowAutomationsV
 import { AuditLogsView } from '@/components/views/AuditLogsView';
 import { Phase8HardeningView } from '@/components/views/Phase8HardeningView';
 import { ProductionSwitchModal } from '@/components/etims/ProductionSwitchModal';
+import { StarterDashboardView } from '@/components/tiers/StarterDashboardView';
+import { StarterPosView } from '@/components/tiers/StarterPosView';
+import { StarterReportsView } from '@/components/tiers/StarterReportsView';
+import { StarterSettingsView } from '@/components/tiers/StarterSettingsView';
+import { GrowthDashboardView } from '@/components/tiers/GrowthDashboardView';
+import { GrowthOrdersView } from '@/components/tiers/GrowthOrdersView';
+import { BusinessAssistantView } from '@/components/tiers/BusinessAssistantView';
+import { EnterpriseDashboardView } from '@/components/tiers/EnterpriseDashboardView';
+import { PRODUCT_TIERS, loadProductTier, saveProductTier, isPathAllowedInTier } from '@/modules/tier/config';
 import { loadAuditLogs, logAuditEntry } from '@/modules/audit/store';
 import {
   SEED_CUSTOMERS,
@@ -115,6 +124,7 @@ import {
   AutomationRule,
   AutomationExecutionLog,
   SystemNotification,
+  ProductTier,
   DealRecord,
   DepartmentRecord,
   AttendanceRecord,
@@ -199,11 +209,28 @@ export default function App() {
   // Escape from inputs or open dialogs).
   useFullscreenShortcut();
 
-  // Navigation State — never a protected accounting module by default (DEF-005)
-  const [currentPath, setCurrentPath] = useState('/crm/dashboard');
+  // Product tier selector is local presentation/navigation state; RBAC remains independent.
+  const [productTier, setProductTier] = useState<ProductTier>(() => loadProductTier());
+  const [currentPath, setCurrentPath] = useState<string>(() => PRODUCT_TIERS[loadProductTier()].defaultPath);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 1024 : false
   );
+
+  const handleSelectTier = useCallback((tier: ProductTier) => {
+    setProductTier(tier);
+    saveProductTier(tier);
+    setCurrentPath(PRODUCT_TIERS[tier].defaultPath);
+  }, []);
+
+  const handleNavigate = useCallback((path: string) => {
+    setCurrentPath(isPathAllowedInTier(productTier, path) ? path : PRODUCT_TIERS[productTier].defaultPath);
+  }, [productTier]);
+
+  useEffect(() => {
+    if (!isPathAllowedInTier(productTier, currentPath)) {
+      setCurrentPath(PRODUCT_TIERS[productTier].defaultPath);
+    }
+  }, [productTier, currentPath]);
 
   // AGY-010: collapse the sidebar by default on tablet/mobile (<1024px) so the
   // 256px expanded sidebar never squeezes main content on narrow screens. Desktop
@@ -1433,6 +1460,9 @@ export default function App() {
   const getRequiredModule = (path: string): SystemModule => {
     if (path.startsWith('/collaboration')) return 'COLLABORATION';
     if (path.startsWith('/crm')) return 'CRM';
+    if (path === '/starter/dashboard' || path === '/starter/reports' || path === '/growth/dashboard' || path === '/growth/assistant' || path === '/enterprise/dashboard') return 'BI_REPORTS';
+    if (path === '/starter/pos' || path === '/growth/orders') return 'SALES';
+    if (path === '/starter/settings') return 'SYSTEM_ADMIN';
     if (path.startsWith('/accounting/reports')) return 'BI_REPORTS';
     if (path.startsWith('/accounting')) return 'ACCOUNTING';
     if (path.startsWith('/inventory')) return 'INVENTORY';
@@ -1457,10 +1487,20 @@ export default function App() {
           module={requiredModule}
           currentRole={currentUser.role}
           onOpenRoleSwitcher={() => setIsRoleSwitcherOpen(true)}
-          onNavigateHome={() => setCurrentPath('/collaboration')}
+          onNavigateHome={() => handleNavigate('/collaboration')}
         />
       );
     }
+
+    // Tier-specific dashboards and tools; existing module routes remain unchanged.
+    if (currentPath === '/starter/dashboard') return <StarterDashboardView invoices={invoices} products={products} customers={customers} supplierBills={[]} branchName={activeBranch.name} onNavigate={handleNavigate} />;
+    if (currentPath === '/starter/pos') return <StarterPosView products={products} customers={customers} branchName={activeBranch.name} onCreateInvoice={handleCreateInvoice} />;
+    if (currentPath === '/starter/reports') return <StarterReportsView invoices={invoices} products={products} />;
+    if (currentPath === '/starter/settings') return <StarterSettingsView productTier={productTier} onSelectTier={handleSelectTier} branchName={activeBranch.name} branchAddress={activeBranch.address} branchPhone={activeBranch.phone} />;
+    if (currentPath === '/growth/dashboard') return <GrowthDashboardView invoices={invoices} deals={deals} salesOrders={salesOrders.data || []} customers={customers} onNavigate={handleNavigate} />;
+    if (currentPath === '/growth/orders') return <GrowthOrdersView salesOrders={salesOrders.data || []} onNavigate={handleNavigate} />;
+    if (currentPath === '/growth/assistant') return <BusinessAssistantView products={products} invoices={invoices} customers={customers} deals={deals} salesOrders={salesOrders.data || []} accounts={accounts} onNavigate={handleNavigate} />;
+    if (currentPath === '/enterprise/dashboard') return <EnterpriseDashboardView accounts={accounts} invoices={invoices} products={products} supplierBills={[]} payrollRuns={payrollRuns.data || []} departments={departments.data || []} etimsQueue={etimsQueue} isSandbox={isSandbox} onNavigate={handleNavigate} />;
 
     // Chart of Accounts — Phase 4 API-wired
     if (currentPath === '/accounting/chart-of-accounts') {
@@ -1529,7 +1569,7 @@ export default function App() {
           userRole={currentUser.role}
           userFullName={currentUser.fullName}
           currentPath={currentPath}
-          onNavigate={(path: string) => setCurrentPath(path)}
+          onNavigate={handleNavigate}
           onToggleSandbox={() => {
             if (isSandbox) {
               handleActivateProduction();
@@ -1552,7 +1592,7 @@ export default function App() {
           userFullName={currentUser.fullName}
           userRole={currentUser.role}
           currentPath={currentPath}
-          onNavigate={(path: string) => setCurrentPath(path)}
+          onNavigate={handleNavigate}
           onSyncCustomers={(updated) => setCustomers(updated)}
           onSyncDeals={(updated) => setDeals(updated)}
         />
@@ -1654,7 +1694,7 @@ export default function App() {
           userRole={currentUser.role}
           userId={currentUser.userId}
           currentPath={currentPath}
-          onNavigate={(path: string) => setCurrentPath(path)}
+          onNavigate={handleNavigate}
         />
       );
     }
@@ -1794,7 +1834,8 @@ export default function App() {
       {/* Persistent Left Sidebar (drawer on mobile) */}
       <Sidebar
         currentPath={currentPath}
-        onNavigate={(path: string) => setCurrentPath(path)}
+        onNavigate={handleNavigate}
+        productTier={productTier}
         collapsed={sidebarCollapsed}
         onToggleCollapse={() => setSidebarCollapsed(!sidebarCollapsed)}
         userRole={currentUser.role}
@@ -1820,8 +1861,10 @@ export default function App() {
             }
           }}
           currentUser={currentUser}
+          productTier={productTier}
+          onSelectTier={handleSelectTier}
           notifications={notifications}
-          onNotificationClick={(href) => href && setCurrentPath(href)}
+          onNotificationClick={(href) => href && handleNavigate(href)}
           onClearNotifications={handleClearNotifications}
           onSignOut={() => signOut()}
         />
@@ -1835,7 +1878,7 @@ export default function App() {
       <CommandPalette
         isOpen={isCommandPaletteOpen}
         onClose={() => setIsCommandPaletteOpen(false)}
-        onNavigate={(path: string) => setCurrentPath(path)}
+        onNavigate={handleNavigate}
         onOpenRoleSwitcher={() => setIsRoleSwitcherOpen(true)}
         customers={customers}
         invoices={invoices}
@@ -1852,6 +1895,8 @@ export default function App() {
         currentUser={currentUser}
         onSelectUser={(user: UserSessionPayload) => setCurrentUser(user)}
         allUsers={SEED_USERS}
+        productTier={productTier}
+        onSelectTier={handleSelectTier}
       />
 
       {/* TopBar Dual-Step eTIMS Production Air-Gap Modal */}
